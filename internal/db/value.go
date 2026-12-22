@@ -93,7 +93,10 @@ func text(s string) Value {
 }
 
 func formatReal(f float64) string {
-	s := strconv.FormatFloat(f, 'g', -1, 64)
+	return withPoint(strconv.FormatFloat(f, 'g', -1, 64))
+}
+
+func withPoint(s string) string {
 	if !strings.ContainsAny(s, ".eIN") {
 		s += ".0"
 	}
@@ -361,3 +364,5 @@ func (v Value) special() bool { return (v.T == Real || v.T == Num) && !number.Ma
 func quoteText(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func hexOf(s string) string { return hex.EncodeToString([]byte(s)) }
+
+func unhex(s string) ([]byte, error) { return hex.DecodeString(s) }

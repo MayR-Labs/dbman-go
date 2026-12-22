@@ -636,6 +636,11 @@ func (d *DB) runEdits(ctx context.Context, s session, w *work) error {
 	if w.Undo == UndoRows {
 		w.ops = ops
 	}
+	for _, st := range w.Statements[len(w.t):] { // counting on from imported numbers
+		if _, err := s.exec(ctx, st.SQL); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -647,17 +652,19 @@ func (t *Table) names() []string {
 	return out
 }
 
+// value is what the edit writes into a column, or nil
+func (p *prepared) value(name string) *Value {
+	for i := range p.set {
+		if p.set[i].col.Name == name {
+			return &p.set[i].v
+		}
+	}
+	return nil
+}
+
 // newKey is the row's key once the edit has run, or nil when it isn't known
 func (p *prepared) newKey(r result) *Key {
-	t := p.table
-	value := func(name string) *Value {
-		for i := range p.set {
-			if p.set[i].col.Name == name {
-				return &p.set[i].v
-			}
-		}
-		return nil
-	}
+	t, value := p.table, p.value
 	if t.rowid != "" {
 		if p.Kind == "insert" {
 			return &Key{Rowid: intv(r.lastID).V}

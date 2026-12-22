@@ -446,6 +446,12 @@ func (e *sqliteEngine) like(c *Column, pattern string) string {
 	return e.quote(c.Name) + " LIKE " + quoteText(pattern) + " ESCAPE '|'"
 }
 
+func (e *sqliteEngine) compare(c *Column) string { return e.quote(c.Name) }
+
+func (e *sqliteEngine) place(_ *Schema, name string) *Table { return &Table{Name: name, rel: name} }
+
+func (e *sqliteEngine) recount(*Table, *Column) string { return "" } // it counts by itself
+
 func (e *sqliteEngine) types() []string {
 	return []string{"INTEGER", "TEXT", "REAL", "BOOLEAN", "DATETIME", "DATE", "NUMERIC", "BLOB"}
 }

@@ -81,6 +81,13 @@ func (d *DB) structure(op Op) builder {
 		if err := op.check(sc); err != nil {
 			return err
 		}
+		if t := sc.Table(op.Table); t != nil && t.SQL == "" { // not read for whole schemas everywhere
+			full, err := d.table(ctx, s, op.Table)
+			if err != nil {
+				return err
+			}
+			t.SQL = full.SQL
+		}
 		w.structure = op.Op != EmptyTable
 		w.What = op.describe()
 		if op.Op == EmptyTable {
@@ -503,7 +510,7 @@ func names(e engine, cols []string) string {
 	return strings.Join(out, ", ")
 }
 
-func defaultSQL(s string) string {
+func defaultSQL(e engine, s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
@@ -511,7 +518,11 @@ func defaultSQL(s string) string {
 	if isRawDefault(s) {
 		return " DEFAULT " + s
 	}
-	return " DEFAULT " + quoteText(s)
+	lit, err := e.literal(text(s), nil)
+	if err != nil {
+		lit = quoteText(s)
+	}
+	return " DEFAULT " + lit
 }
 
 func onDelete(a string) string {
@@ -531,7 +542,7 @@ func reference(e engine, sc *Schema, to string, cols []string, del string) strin
 
 // createTable writes a CREATE TABLE. pkDef writes a single numbered primary
 // key column in the database's own way, or returns "".
-func createTable(e engine, sc *Schema, op Op, pkDef func(NewColumn) string) string {
+func createTable(e engine, sc *Schema, op Op, rel string, pkDef func(NewColumn) string) string {
 	var pk []string
 	for _, c := range op.Columns {
 		if c.PK {
@@ -554,15 +565,19 @@ func createTable(e engine, sc *Schema, op Op, pkDef func(NewColumn) string) stri
 		if c.Unique && !c.PK {
 			l += " UNIQUE"
 		}
-		l += defaultSQL(c.Default)
+		l += defaultSQL(e, c.Default)
 		lines = append(lines, l)
 		if c.To != "" {
-			links = append(links, "FOREIGN KEY ("+e.quote(c.Name)+") "+reference(e, sc, c.To, []string{c.ToColumn}, c.OnDelete))
+			ref := reference(e, sc, c.To, []string{c.ToColumn}, c.OnDelete)
+			if c.To == op.Table {
+				ref = "REFERENCES " + rel + " (" + e.quote(c.ToColumn) + ")" + onDelete(c.OnDelete)
+			}
+			links = append(links, "FOREIGN KEY ("+e.quote(c.Name)+") "+ref)
 		}
 	}
 	if len(pk) > 0 && !inline {
 		lines = append(lines, "PRIMARY KEY ("+names(e, pk)+")")
 	}
 	lines = append(lines, links...)
-	return "CREATE TABLE " + e.quote(op.Table) + " (\n  " + strings.Join(lines, ",\n  ") + "\n)"
+	return "CREATE TABLE " + rel + " (\n  " + strings.Join(lines, ",\n  ") + "\n)"
 }

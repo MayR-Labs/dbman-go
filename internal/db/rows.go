@@ -107,7 +107,7 @@ func (d *DB) where(t *Table, q RowsQuery) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			parts = append(parts, name+" "+op+" "+lit)
+			parts = append(parts, d.e.compare(c)+" "+op+" "+lit)
 		}
 	}
 	if q.Search != "" {
@@ -147,14 +147,15 @@ func (d *DB) selectSQL(t *Table, q RowsQuery, exact bool) (string, error) {
 	}
 	var order []string
 	if q.Sort != "" {
-		if t.Column(q.Sort) == nil {
+		c := t.Column(q.Sort)
+		if c == nil {
 			return "", fmt.Errorf("%s has no column %q", t.Name, q.Sort)
 		}
 		dir := ""
 		if q.Desc {
 			dir = " DESC"
 		}
-		order = append(order, d.e.quote(q.Sort)+dir)
+		order = append(order, d.e.compare(c)+dir)
 	}
 	if t.rowid != "" {
 		order = append(order, t.rowid)
@@ -255,7 +256,7 @@ func (d *DB) row(ctx context.Context, s session, t *Table, k *Key, exact bool) (
 	if err != nil {
 		return nil, err
 	}
-	return one(ctx, s, "SELECT "+d.columns(t, exact)+" FROM "+d.e.rel(t)+" WHERE "+where)
+	return one(ctx, s, "SELECT "+d.columns(t, exact)+" FROM "+d.e.rel(t)+" WHERE "+where+d.lockIn(s))
 }
 
 // Rows returns a page of a table

@@ -117,7 +117,8 @@ func (d *DB) runOne(ctx context.Context, s session, st statement, limit int) (*R
 		return r, nil
 	}
 	r.Rows = [][]any{}
-	err := s.query(ctx, st.SQL, func(c []ResultColumn) { r.Columns = c }, func(v []Value) error {
+	head := func(c []ResultColumn) { r.Columns = c }
+	each := func(v []Value) error {
 		if limit > 0 && len(r.Rows) >= limit {
 			r.More = true
 			return errStop
@@ -128,7 +129,13 @@ func (d *DB) runOne(ctx context.Context, s session, st statement, limit int) (*R
 		}
 		r.Rows = append(r.Rows, row)
 		return nil
-	})
+	}
+	var err error
+	if l, ok := s.(limiter); ok && limit > 0 {
+		err = l.limited(ctx, st, limit+1, head, each)
+	} else {
+		err = s.query(ctx, st.SQL, head, each)
+	}
 	if err != nil && !errors.Is(err, errStop) {
 		return nil, err
 	}

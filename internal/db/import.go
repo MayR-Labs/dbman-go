@@ -388,7 +388,8 @@ func (d *DB) importer(in Import, data *Data, out *ImportPlan) builder {
 				return err
 			}
 			w.structure = true
-			t = &Table{Name: in.Table, rel: in.Table, Kind: "table"}
+			t = d.e.place(sc, in.Table)
+			t.Kind = "table"
 			for i, c := range op.Columns {
 				col := Column{Name: c.Name, Type: c.Type, Class: classOf(c.Type), NotNull: c.NotNull, Auto: c.PK && i == 0 && classOf(c.Type) == ClassInt}
 				if c.PK {
@@ -486,6 +487,10 @@ func (d *DB) importer(in Import, data *Data, out *ImportPlan) builder {
 		} else if err := d.batches(t, rows, w); err != nil {
 			return err
 		}
+		d.recount(w, t, rows)
+		if in.Create && d.Type() == "mysql" {
+			w.run = d.runThenDrop(t)
+		}
 		w.record = w.sql()
 		if n := creates + 3; len(w.record) > n {
 			w.record = append(w.record[:n:n], fmt.Sprintf("-- and %d more statements", len(w.Statements)-n))
@@ -548,6 +553,37 @@ func (d *DB) batches(t *Table, rows []importRow, w *work) error {
 	return nil
 }
 
+// recount follows rows that filled a column the database numbers itself
+func (d *DB) recount(w *work, t *Table, rows []importRow) {
+	for i := range t.Columns {
+		c := &t.Columns[i]
+		if !c.Auto || !slices.ContainsFunc(rows, func(r importRow) bool {
+			return slices.ContainsFunc(r, func(s setColumn) bool { return s.col.Name == c.Name })
+		}) {
+			continue
+		}
+		if q := d.e.recount(t, c); q != "" {
+			w.add(q)
+		}
+	}
+}
+
+// runThenDrop runs the statements of an import into a new table. MySQL keeps
+// the table even if the rows then fail, so it is dropped again.
+func (d *DB) runThenDrop(t *Table) func(context.Context, session, *work) error {
+	return func(ctx context.Context, s session, w *work) error {
+		for i, st := range w.Statements {
+			if _, err := s.exec(ctx, st.SQL); err != nil {
+				if i > 0 {
+					_, _ = s.exec(context.WithoutCancel(ctx), "DROP TABLE "+d.e.rel(t))
+				}
+				return err
+			}
+		}
+		return nil
+	}
+}
+
 // PlanImport previews an import
 func (d *DB) PlanImport(ctx context.Context, in Import, data *Data) (*ImportPlan, error) {
 	out := &ImportPlan{}
@@ -596,6 +632,7 @@ func (d *DB) InsertAll(ctx context.Context, what string, ins []Insert) (*Saved, 
 				return fmt.Errorf("there is no table named %q", in.Table)
 			}
 			var rows []importRow
+			defer func() { d.recount(w, t, rows) }() // once every row is in
 			for _, r := range in.Rows {
 				var line importRow
 				for i, v := range r {

@@ -24,6 +24,12 @@ type session interface {
 	rollback()
 }
 
+// limiter is a session that can tell the server how many rows are wanted. It
+// asks for one more than the limit, to know whether there are more.
+type limiter interface {
+	limited(ctx context.Context, st statement, n int, head func([]ResultColumn), row func([]Value) error) error
+}
+
 type result struct {
 	affected int64
 	lastID   int64 // SQLite and MySQL: the number given to an inserted row
@@ -50,6 +56,9 @@ type engine interface {
 	// that escapes with |.
 	like(c *Column, pattern string) string
 
+	// compare is how filters and sorting refer to a column
+	compare(c *Column) string
+
 	// tables reads the schema, or only the table named
 	tables(ctx context.Context, s session, only string) ([]*Table, error)
 	version(ctx context.Context, s session) string
@@ -58,6 +67,11 @@ type engine interface {
 
 	// structure writes the SQL for a structure change into w
 	structure(w *work, sc *Schema, op Op) error
+	// place is where a table named name would be created
+	place(sc *Schema, name string) *Table
+	// recount is run after writing values into a column the database numbers,
+	// so that its own numbers don't meet them. It may be empty.
+	recount(t *Table, c *Column) string
 	// lock is added to a SELECT to keep the rows from changing under us
 	lock() string
 	explain(ctx context.Context, s session, sql string) (string, error)

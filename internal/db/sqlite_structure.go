@@ -13,7 +13,7 @@ func (e *sqliteEngine) structure(w *work, sc *Schema, op Op) error {
 	alter := "ALTER TABLE " + q(op.Table) + " "
 	switch op.Op {
 	case CreateTable:
-		w.add(createTable(e, sc, op, func(c NewColumn) string {
+		w.add(createTable(e, sc, op, q(op.Table), func(c NewColumn) string {
 			if strings.EqualFold(c.Type, "INTEGER") {
 				return q(c.Name) + " INTEGER PRIMARY KEY" // numbered by SQLite
 			}
@@ -54,7 +54,7 @@ func (e *sqliteEngine) structure(w *work, sc *Schema, op Op) error {
 		if c.NotNull {
 			s += " NOT NULL"
 		}
-		s += defaultSQL(c.Default)
+		s += defaultSQL(e, c.Default)
 		if c.To != "" {
 			s += " " + reference(e, sc, c.To, []string{c.ToColumn}, c.OnDelete)
 		}

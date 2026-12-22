@@ -51,7 +51,7 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 			if !ok {
 				continue
 			}
-			rows, err := all(ctx, s, fmt.Sprintf("SELECT %s FROM %s WHERE %s LIMIT %d", d.columns(in.from, true), d.e.rel(in.from), where, maxCascadeRows))
+			rows, err := all(ctx, s, fmt.Sprintf("SELECT %s FROM %s WHERE %s LIMIT %d", d.columns(in.from, true), d.e.rel(in.from), where, maxCascadeRows)+d.lockIn(s))
 			if err != nil {
 				return err
 			}
@@ -105,6 +105,14 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 			w.warn("%s has triggers. Undo puts its rows back, but not what the triggers changed.", p.table.Name)
 		}
 		switch p.Kind {
+		case "insert":
+			if p.table.rowid == "" && d.Type() != "pgsql" { // PostgreSQL says what key it gave
+				for _, k := range p.table.key {
+					if v := p.value(k); (v == nil || v.T == Null) && !p.table.Column(k).Auto {
+						w.noUndo("the database makes up " + k + " for new rows of " + p.table.Name + ", and doesn't say what it is")
+					}
+				}
+			}
 		case "delete":
 			if err := follow(i, p.table, p.before, 0); err != nil {
 				return err

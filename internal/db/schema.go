@@ -66,6 +66,8 @@ type Table struct {
 	rowid  string // SQLite: the name that reads the rowid
 	schema string // PostgreSQL: the schema it is in
 	rel    string // its name within the schema
+	raw    string // PostgreSQL: the kind of relation
+	locked string // why its rows can't be edited, whatever its key
 	strict bool   // SQLite: a STRICT table
 	oid    uint32
 	key    []string // columns that tell its rows apart
@@ -138,6 +140,8 @@ func (t *Table) finish() {
 		t.Why = "This is a view: change the tables it reads from"
 	case t.Kind != "table":
 		t.Why = "dbman doesn't edit " + t.Kind + " tables"
+	case t.locked != "":
+		t.Why = t.locked
 	case t.rowid == "" && len(t.key) == 0:
 		t.Why = "This table has no primary key, so its rows can't be told apart"
 	default:
@@ -197,6 +201,8 @@ func classOf(decl string) string {
 	switch {
 	case t == "":
 		return ClassAny
+	case strings.HasSuffix(t, "[]"), strings.HasPrefix(base, "INTERVAL"):
+		return ClassOther
 	case strings.HasPrefix(base, "BOOL"), t == "TINYINT(1)":
 		return ClassBool
 	case strings.HasPrefix(base, "TIMESTAMP"), base == "DATETIME":
@@ -207,7 +213,7 @@ func classOf(decl string) string {
 		return ClassTime
 	case strings.HasPrefix(base, "JSON"):
 		return ClassJSON
-	case base == "INTERVAL", base == "POINT", base == "GEOMETRY", strings.HasSuffix(base, "[]"), strings.HasSuffix(base, "RANGE"):
+	case base == "POINT", base == "GEOMETRY", strings.HasSuffix(base, "RANGE"):
 		return ClassOther
 	case strings.Contains(base, "INT"), strings.Contains(base, "SERIAL"), base == "YEAR", base == "BIT":
 		return ClassInt

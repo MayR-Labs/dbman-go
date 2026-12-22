@@ -27,6 +27,16 @@ func (d *DB) Export(ctx context.Context, w io.Writer, q RowsQuery, format string
 			each, end = jsonWriter(out, t.names())
 		case "sql":
 			each = d.insertWriter(out, t)
+			end = func() error {
+				for i := range t.Columns {
+					if q := d.e.recount(t, &t.Columns[i]); t.Columns[i].Auto && q != "" && n > 0 {
+						if _, err := out.WriteString("\n" + q + ";\n"); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			}
 		default:
 			return fmt.Errorf("unknown format %q (use csv, json or sql)", format)
 		}
