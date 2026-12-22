@@ -2,6 +2,7 @@ package git
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -30,5 +31,25 @@ func TestBranch(t *testing.T) {
 		if got := Branch(filepath.Join(dir, d)); got != want {
 			t.Errorf("%s: got %q, want %q", d, got, want)
 		}
+	}
+}
+
+func TestIgnores(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git isn't installed")
+	}
+	dir := t.TempDir()
+	if !Ignores(dir, ".env") {
+		t.Error("outside a repository nothing can be committed")
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	if Ignores(dir, ".env") {
+		t.Error("nothing is ignored yet")
+	}
+	write(t, filepath.Join(dir, ".gitignore"), ".env*\n")
+	if !Ignores(dir, ".env") {
+		t.Error(".env* covers .env")
 	}
 }

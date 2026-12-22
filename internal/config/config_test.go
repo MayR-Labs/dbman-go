@@ -192,3 +192,41 @@ func TestPasswordsAreNotShown(t *testing.T) {
 		}
 	}
 }
+
+func TestMovePassword(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".env")
+	want := Env{}
+	for i, pw := range []string{"simple", "with space", `it's "q" $HOME ${X} \ end`, "tab\tand\nline", "a#b", "'", ""} {
+		c := Connection{Name: "a", Type: PgSQL, Host: "h", Database: "d", Password: pw}
+		name := "PW" + string(rune('A'+i))
+		if got := c.TakePassword("${" + name + "}"); pw != "" && (got != pw || c.Password != "${"+name+"}") {
+			t.Errorf("took %q, left %q", got, c.Password)
+		}
+		if err := AddEnv(path, name, pw); err != nil {
+			t.Fatal(err)
+		}
+		want[name] = pw
+	}
+	if err := os.WriteFile(path+"2", []byte("A=1"), 0o644); err != nil { // no newline at the end
+		t.Fatal(err)
+	}
+	if err := AddEnv(path+"2", "B", "2"); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	got := Env{}
+	ParseDotenv(string(b), got)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q\nwant %q\nfrom %s", got, want, b)
+	}
+	if b, _ := os.ReadFile(path + "2"); string(b) != "A=1\nB=2\n" {
+		t.Errorf("got %q", b)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 && os.PathSeparator == '/' {
+		t.Errorf("a new .env can be read by others: %v", st.Mode())
+	}
+	c := Connection{Name: "a", Type: PgSQL, URL: "postgres://me:p@ss:w@h:1/d?x=1"}
+	if pw := c.TakePassword("${PW}"); pw != "p@ss:w" || c.URL != "postgres://me:${PW}@h:1/d?x=1" || c.HasPlainSecret() {
+		t.Errorf("took %q, left %s", pw, c.URL)
+	}
+}

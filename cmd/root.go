@@ -3,6 +3,7 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"strings"
 
@@ -36,7 +37,9 @@ func Execute() {
 	useModuleVersion()
 	rootCmd.Version = Version
 	if err := rootCmd.Execute(); err != nil {
-		printError(err)
+		if !errors.Is(err, errDiffers) { // the exit code is the answer
+			printError(err)
+		}
 		os.Exit(1)
 	}
 }

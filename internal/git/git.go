@@ -1,9 +1,10 @@
 // Package git reads which branch a folder is on, straight from .git, so git
-// itself doesn't have to be installed
+// itself needn't be installed for that
 package git
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -11,7 +12,11 @@ import (
 // Branch returns the checked-out branch of the repository dir is in. It is
 // empty outside a repository; a detached HEAD gives the short commit id.
 func Branch(dir string) string {
-	head, err := os.ReadFile(filepath.Join(gitDir(dir), "HEAD"))
+	g := gitDir(dir)
+	if g == "" {
+		return ""
+	}
+	head, err := os.ReadFile(filepath.Join(g, "HEAD"))
 	if err != nil {
 		return ""
 	}
@@ -23,6 +28,15 @@ func Branch(dir string) string {
 		return s[:7]
 	}
 	return ""
+}
+
+// Ignores reports whether git leaves a file out of commits. Outside a
+// repository there is nothing to commit it to.
+func Ignores(dir, file string) bool {
+	if gitDir(dir) == "" {
+		return true
+	}
+	return exec.Command("git", "-C", dir, "check-ignore", "-q", "--", file).Run() == nil
 }
 
 func gitDir(dir string) string {

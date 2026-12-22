@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/MayR-Labs/dbman-go/internal/utils"
 )
 
 // Env looks variables up in the process first, then in the .env files
@@ -244,6 +246,49 @@ func (c Connection) HasPlainSecret() bool {
 		}
 	}
 	return false
+}
+
+// TakePassword returns the password written in the connection and puts another
+// text, such as ${VAR}, where it was
+func (c *Connection) TakePassword(instead string) string {
+	if c.Password != "" {
+		pw := c.Password
+		c.Password = instead
+		return pw
+	}
+	scheme, rest, _ := strings.Cut(c.URL, "://")
+	at := strings.LastIndexByte(rest, '@')
+	if at < 0 {
+		return ""
+	}
+	user, pw, _ := strings.Cut(rest[:at], ":")
+	c.URL = scheme + "://" + user + ":" + instead + rest[at:]
+	return pw
+}
+
+var plainValue = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=-]+$`)
+
+// AddEnv adds a variable to the end of a .env file, making the file if needed
+func AddEnv(path, name, value string) error {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	perm := os.FileMode(0o600)
+	if st, err := os.Stat(path); err == nil {
+		perm = st.Mode().Perm()
+	}
+	switch {
+	case plainValue.MatchString(value):
+	case !strings.ContainsAny(value, "'\n"):
+		value = "'" + value + "'"
+	default:
+		value = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "$", `\$`, "\n", `\n`).Replace(value) + `"`
+	}
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		data = append(data, '\n')
+	}
+	return utils.WriteFileAtomic(path, append(data, name+"="+value+"\n"...), perm)
 }
 
 // TypeOfURL returns the database type a URL's scheme names, or ""
