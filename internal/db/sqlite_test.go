@@ -266,6 +266,16 @@ func TestLinkedRowsAreMentioned(t *testing.T) {
 	if _, err := d.SaveEdits(ctx, []Edit{{Table: "customers", Kind: "delete", Key: &Key{Rowid: "2"}}}, ChangeOptions{}); err == nil || !strings.Contains(err.Error(), "link between tables") {
 		t.Errorf("got %v", err)
 	}
+	gone := Edit{Table: "customers", Kind: "delete", Key: &Key{Rowid: "2"}}
+	if p, err = d.PlanEdits(ctx, []Edit{gone}, nil); err != nil || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "1 row of orders still points") {
+		t.Errorf("a row that stays: got %+v, %v", p, err)
+	}
+	both := []Edit{gone, {Table: "orders", Kind: "delete", Key: &Key{Rowid: "11"}}}
+	if p, err = d.PlanEdits(ctx, both, nil); err != nil || len(p.Warnings) != 0 {
+		t.Errorf("a row deleted with it: got %+v, %v", p, err)
+	}
+	save(t, d, both...)
+	undo(t, d)
 	links, err := d.Linked(ctx, "customers", &Key{Rowid: "3"})
 	if err != nil {
 		t.Fatal(err)

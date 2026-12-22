@@ -43,6 +43,7 @@ func Execute() {
 
 func init() {
 	rootCmd.PersistentFlags().BoolVar(&nonInteractive, "non-interactive", false, "never prompt (on automatically when CI=true)")
+	rootCmd.PersistentFlags().StringVarP(&configPath, "config", "c", "", "config file (default: dbman.yaml or dbman.json in this folder)")
 	rootCmd.SetVersionTemplate("dbman {{.Version}}\n")
 }
 

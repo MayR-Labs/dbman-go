@@ -22,6 +22,7 @@ type rowOp struct {
 const (
 	maxLogRows     = 5000   // rows undo keeps the earlier values of
 	maxCascadeRows = 20_000 // rows followed through links before giving up
+	maxKept        = 1000   // rows counted that keep a delete from working
 )
 
 // effects follows the links of rows about to be deleted. What a database does
@@ -31,6 +32,8 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	seen := map[string]bool{}
 	deleted, cleared := map[string]int{}, map[string]int{}
 	total := 0
+	type link struct{ table, id string }
+	kept := map[link]bool{} // rows that point here and stay, so the database refuses
 	id := func(t *Table, k *Key) string { return t.Name + "\x00" + string(raw(k)) }
 	for i := range w.t {
 		if w.t[i].Kind == "delete" {
@@ -41,14 +44,26 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	follow = func(edit int, t *Table, row []Value, depth int) error {
 		for _, in := range sc.incoming(t) {
 			action := strings.ToUpper(in.fk.OnDelete)
-			if action != "CASCADE" && action != "SET NULL" && action != "SET DEFAULT" {
-				continue
-			}
 			where, _, ok, err := d.linkWhere(in.from, in.fk, t, row)
 			if err != nil {
 				return err
 			}
 			if !ok {
+				continue
+			}
+			if action != "CASCADE" && action != "SET NULL" && action != "SET DEFAULT" {
+				if len(kept) >= maxKept {
+					continue
+				}
+				rows, err := all(ctx, s, fmt.Sprintf("SELECT %s FROM %s WHERE %s LIMIT %d", d.columns(in.from, true), d.e.rel(in.from), where, maxKept))
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					if k := in.from.rowKey(r); k != nil {
+						kept[link{in.from.Name, id(in.from, k)}] = true
+					}
+				}
 				continue
 			}
 			rows, err := all(ctx, s, fmt.Sprintf("SELECT %s FROM %s WHERE %s LIMIT %d", d.columns(in.from, true), d.e.rel(in.from), where, maxCascadeRows)+d.lockIn(s))
@@ -135,6 +150,21 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	}
 	for _, name := range sorted(deleted) {
 		w.warn("This also deletes %s of %s that point to what you are deleting.", rowsText(int64(deleted[name])), name)
+	}
+	still := map[string]int{}
+	for l := range kept {
+		if !seen[l.id] {
+			still[l.table]++
+		}
+	}
+	for _, name := range sorted(still) {
+		n, point := rowsText(int64(still[name])), "point"
+		if still[name] == 1 {
+			point = "points"
+		} else if len(kept) >= maxKept {
+			n = "Many rows"
+		}
+		w.warn("%s of %s still %s to what you are deleting, so the database may refuse.", n, name, point)
 	}
 	for _, name := range sorted(cleared) {
 		w.warn("This also clears the link in %s of %s.", rowsText(int64(cleared[name])), name)
