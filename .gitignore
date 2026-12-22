@@ -1,0 +1,33 @@
+# Binaries
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/dbman
+/bin/
+/build/
+/dist/
+
+# Go
+vendor/
+go.work
+coverage.out
+coverage.txt
+*.coverprofile
+
+# Temporary files
+*.tmp
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# web UI build tooling
+node_modules/

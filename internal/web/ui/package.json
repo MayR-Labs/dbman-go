@@ -1,0 +1,25 @@
+{
+  "name": "dbman-ui",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The dbman web UI. Built into ../dist and embedded in the Go binary; run `go generate ./internal/web` after changing it.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.4",
+    "@lezer/highlight": "^1.2.5",
+    "htm": "^3.1.1",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.5"
+  }
+}

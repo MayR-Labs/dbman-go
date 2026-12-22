@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dbman UI mockup</title>
+<style>
+/* Same bones as the mockpit console, on cool slate instead of graphite. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f6f8, #0c0f13); --panel: light-dark(#fff, #12161c); --raised: light-dark(#f8fafb, #181d25); --sunken: light-dark(#edf0f3, #0f1318);
+  --text: light-dark(#141a21, #e6eaf0); --muted: light-dark(#5a6673, #929dab); --faint: light-dark(#8490a0, #66717f);
+  --line: light-dark(#e1e6eb, #212833); --line2: light-dark(#cbd3dc, #313a47);
+  --ok: light-dark(#13795b, #4fd1a5); --warn: light-dark(#a15c00, #f2b84b); --danger: light-dark(#c4263d, #ff7d8c);
+  --okbg: light-dark(#e2f5ee, #11302a); --warnbg: light-dark(#fdf1da, #33270f); --dangerbg: light-dark(#fde8eb, #3a171d);
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --side: 252px; --r: 8px;
+}
+:root[data-accent=cobalt] { --ac: light-dark(#2b5ce6, #5b86ff); --ink: light-dark(#2350cc, #8eabff); --on: light-dark(#fff, #08112b); --soft: light-dark(#e8eefd, #18233f); --acl: light-dark(#a9befa, #34508f); }
+:root[data-accent=teal] { --ac: light-dark(#0b7c86, #35c2cc); --ink: light-dark(#0a6a73, #69d7df); --on: light-dark(#fff, #04201f); --soft: light-dark(#e0f3f4, #10292d); --acl: light-dark(#8fd0d5, #245e65); }
+:root[data-accent=plum] { --ac: light-dark(#9a2f7f, #e07cc6); --ink: light-dark(#86266d, #eda0d8); --on: light-dark(#fff, #2b0722); --soft: light-dark(#f8e7f3, #33182c); --acl: light-dark(#dba5cc, #733b63); }
+:root[data-theme=light] { color-scheme: light } :root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box; min-width: 0 }
+html, body { height: 100% }
+body { margin: 0; font: 14.5px/1.5 var(--sans); background: var(--bg); color: var(--text); display: grid; grid-template-rows: auto minmax(0, 1fr); -webkit-font-smoothing: antialiased; overflow: hidden }
+h1, h2, h3, p, pre { margin: 0 }
+svg.i { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none }
+button, input, select, textarea { font: inherit; color: inherit }
+:focus-visible { outline: 2px solid var(--ac); outline-offset: 1px }
+.mono { font-family: var(--mono); font-size: .9em } .muted { color: var(--muted) } .faint { color: var(--faint) } .sp { flex: 1 }
+
+/* the strip that belongs to the mockup, not to dbman */
+#kit { display: flex; align-items: center; gap: 8px; padding: 7px 14px; background: light-dark(#141a21, #000); color: #dfe5ec; font-size: 13px; overflow-x: auto; white-space: nowrap; border-bottom: 1px solid var(--line) }
+#kit b { font-weight: 600 } #kit span { color: #98a4b3 } #kit > * { flex: none }
+#kit button { background: #252d37; border: 1px solid #3a4552; color: #dfe5ec; border-radius: 6px; height: 28px; padding: 0 10px; cursor: pointer }
+#kit button:hover { background: #323c49 } #kit .sw { width: 28px; padding: 0; border-radius: 50%; border: 3px solid #141a21; box-shadow: 0 0 0 1px #56616f }
+#kit .sw.on { box-shadow: 0 0 0 2px #fff }
+
+.app { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 0 }
+aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0 }
+.brand { display: flex; align-items: center; gap: 10px; padding: 18px 20px 14px; font-weight: 700; font-size: 17px; letter-spacing: -.02em; line-height: 1.1 }
+.brand small { display: block; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--faint); margin-top: 2px }
+.logo { width: 34px; height: 34px; border-radius: 9px; background: var(--ac); color: var(--on); display: grid; place-items: center }
+.logo svg { width: 20px; height: 20px; stroke-width: 2 }
+.dbpick { margin: 0 12px 8px; display: flex; align-items: center; gap: 10px; padding: 9px 11px; background: var(--raised); border: 1px solid var(--line2); border-radius: var(--r); cursor: pointer; text-align: left }
+.dbpick:hover { border-color: var(--faint) } .dbpick div { flex: 1; line-height: 1.25 } .dbpick strong { display: block; font-weight: 600 } .dbpick small { color: var(--muted); font-size: 12px }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--ok)); flex: none }
+nav { padding: 4px 12px; display: grid; gap: 1px }
+nav button, .tbl { display: flex; align-items: center; gap: 11px; width: 100%; padding: 7px 12px; border: 0; background: none; border-radius: var(--r); color: var(--muted); font-weight: 500; cursor: pointer; text-align: left; position: relative }
+nav button:hover, .tbl:hover { background: var(--raised); color: var(--text) }
+nav button.on, .tbl.on { background: var(--soft); color: var(--text) } nav button.on svg, .tbl.on svg { color: var(--ink) }
+nav button.on::before { content: ""; position: absolute; left: -12px; top: 7px; bottom: 7px; width: 3px; border-radius: 0 3px 3px 0; background: var(--ac) }
+.n { margin-left: auto; font: 500 12px var(--mono); color: var(--faint) }
+.tables { flex: 1; overflow: auto; padding: 8px 12px; border-top: 1px solid var(--line); margin-top: 6px; min-height: 90px }
+.tables h3 { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; font-weight: 600; color: var(--muted); padding: 2px 4px 6px 12px }
+.tbl { padding: 5px 12px; font: 500 13px var(--mono) } .tbl svg { width: 15px; height: 15px }
+.tbl em { width: 7px; height: 7px; border-radius: 50%; background: var(--warn) }
+.foot { padding: 12px; border-top: 1px solid var(--line) }
+.serve { border: 1px solid var(--line); border-radius: 10px; background: var(--raised); padding: 11px 13px; font-size: 13px; display: grid; gap: 4px }
+.serve div { display: flex; align-items: center; gap: 8px } .serve strong { color: var(--ok); font-weight: 600 }
+.made { display: flex; justify-content: space-between; font-size: 12px; color: var(--faint); padding: 9px 4px 0 }
+
+main { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-height: 0; position: relative }
+.tabs { display: flex; align-items: end; gap: 2px; padding: 8px 14px 0; background: var(--sunken); border-bottom: 1px solid var(--line); overflow-x: auto }
+.tab { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 12px; border: 1px solid transparent; border-bottom: 0; border-radius: 8px 8px 0 0; color: var(--muted); cursor: pointer; white-space: nowrap; font-size: 13.5px; background: none; flex: none }
+.tab.on { background: var(--bg); border-color: var(--line); color: var(--text); margin-bottom: -1px; height: 35px }
+.tab i { font-style: normal; color: var(--faint) } .tab .x { width: 22px; height: 22px; border: 0; background: none; border-radius: 5px; color: var(--faint); cursor: pointer; padding: 0; display: grid; place-items: center } .tab .x svg { width: 13px; height: 13px } .tab .x:hover { background: var(--line); color: var(--text) }
+.guard { display: flex; align-items: center; gap: 12px; padding: 9px 24px; background: var(--danger); color: light-dark(#fff, #2a060b); font-weight: 600; flex-wrap: wrap }
+.guard span { font-weight: 400 } .guard button { margin-left: auto; background: transparent; border: 1px solid currentColor; border-radius: 6px; height: 30px; padding: 0 12px; cursor: pointer; font-weight: 600; display: flex; align-items: center; gap: 6px }
+#page { overflow: auto; min-height: 0 }
+.pad { padding: 24px 28px 40px; display: grid; gap: 18px; align-content: start }
+.full { height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; padding: 20px 0 0 }
+.full > .head, .full > .tools { padding: 0 24px 14px }
+.head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap } .head h1 { font-size: 25px; font-weight: 700; letter-spacing: -.025em; line-height: 1.15 }
+.head p { flex: 0 0 100%; color: var(--muted); padding-right: max(0px, 100% - 68ch) }
+.tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.b { display: inline-flex; align-items: center; justify-content: center; gap: 7px; height: 36px; padding: 0 14px; border-radius: var(--r); border: 1px solid var(--line2); background: var(--panel); font-weight: 500; font-size: 13.5px; cursor: pointer; white-space: nowrap }
+.b:hover { border-color: var(--faint); background: var(--raised) } .b.p { background: var(--ac); border-color: var(--ac); color: var(--on); font-weight: 600 } .b.p:hover { filter: brightness(1.07) }
+.b.d { color: var(--danger) } .b.q { border-color: transparent; background: none; color: var(--muted) } .b.q:hover { background: var(--raised); color: var(--text) } .b.s { height: 30px; padding: 0 10px; font-size: 13px } .b:disabled { opacity: .45; cursor: default }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 99px; font-size: 12.5px; font-weight: 500; background: var(--sunken); color: var(--muted); border: 1px solid var(--line); white-space: nowrap }
+.pill.ok { background: var(--okbg); color: var(--ok); border-color: transparent } .pill.warn { background: var(--warnbg); color: var(--warn); border-color: transparent } .pill.bad { background: var(--dangerbg); color: var(--danger); border-color: transparent } .pill.ac { background: var(--soft); color: var(--ink); border-color: transparent }
+.seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--sunken); border: 1px solid var(--line); border-radius: 9px } .seg button { border: 0; background: none; height: 28px; padding: 0 13px; border-radius: 6px; color: var(--muted); font-weight: 500; font-size: 13.5px; cursor: pointer } .seg .on { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line2) }
+.in { height: 36px; padding: 0 12px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--panel); width: 100% } .in:focus { outline: 0; border-color: var(--ac); box-shadow: 0 0 0 3px var(--soft) }
+.find { position: relative; flex: 0 1 260px } .find svg { position: absolute; left: 11px; top: 10px; color: var(--faint) } .find .in { padding-left: 36px }
+.sync { display: flex; align-items: center; gap: 9px; cursor: pointer; border: 0; background: none; font-weight: 500; font-size: 13.5px; padding: 0 }
+.sync s { width: 36px; height: 21px; border-radius: 99px; background: var(--line2); position: relative; flex: none } .sync s::after { content: ""; position: absolute; width: 17px; height: 17px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .15s; box-shadow: 0 1px 2px #0005 }
+.sync.on s { background: var(--ac) } .sync.on s::after { left: 17px }
+
+/* grid */
+.gridwrap { overflow: auto; border-top: 1px solid var(--line); background: var(--panel) }
+table { border-collapse: separate; border-spacing: 0; width: 100% } th { text-align: left; font-weight: 600 }
+.grid { font: 13px/1.4 var(--mono) } .grid th { position: sticky; top: 0; z-index: 2; background: var(--raised); border-bottom: 1px solid var(--line2); border-right: 1px solid var(--line); padding: 7px 12px; font: 600 13px var(--sans); white-space: nowrap; cursor: pointer }
+.grid th small { display: block; font: 400 12px var(--mono); color: var(--faint) } .grid th span { display: flex; align-items: center; gap: 6px } .grid th svg { width: 13px; height: 13px; color: var(--ink) }
+.grid td { border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); padding: 0 12px; height: 34px; white-space: nowrap; max-width: 260px; overflow: hidden; text-overflow: ellipsis; cursor: cell }
+.grid tr:hover td { background: var(--raised) } .grid td.num { text-align: right } .grid td.sel { outline: 2px solid var(--ac); outline-offset: -2px; background: var(--soft) !important }
+.grid td.chg { background: var(--warnbg) !important; box-shadow: inset 3px 0 var(--warn) } .grid tr.new td { background: var(--okbg) } .grid tr.del td { background: var(--dangerbg) !important; color: var(--danger); text-decoration: line-through }
+.grid .chk { width: 74px; text-align: center; cursor: default; padding: 0 8px } .grid td.chk { text-decoration: none !important } .grid .chk button { border: 0; background: none; color: var(--faint); cursor: pointer; padding: 5px; border-radius: 5px; vertical-align: middle; line-height: 0 } .grid .chk button:hover { background: var(--line); color: var(--text) } .grid .chk svg { width: 15px; height: 15px }
+.null { color: var(--faint); font-style: italic } .fk { border: 0; background: none; color: var(--ink); cursor: pointer; padding: 0; font: inherit; text-decoration: underline; text-decoration-color: var(--acl); text-underline-offset: 3px }
+.grid input.ed { width: 100%; height: 32px; margin: 0 -8px; padding: 0 8px; border: 0; background: var(--panel); outline: 2px solid var(--ac); font: inherit; min-width: 110px }
+input[type=checkbox] { accent-color: var(--ac); width: 15px; height: 15px; vertical-align: middle }
+.status { display: flex; align-items: center; gap: 14px; padding: 8px 24px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); flex-wrap: wrap }
+kbd { font: 500 12px var(--mono); border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--panel) }
+#bar { display: none; align-items: center; gap: 12px; padding: 11px 24px; background: var(--panel); border-top: 2px solid var(--ac); flex-wrap: wrap } #bar.on { display: flex }
+
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px } .card > h2 { font-size: 15.5px; font-weight: 650; padding: 15px 20px 12px; display: flex; align-items: center; gap: 10px }
+.list { width: 100% } .list th { font-size: 13px; color: var(--muted); font-weight: 500; padding: 7px 20px; border-block: 1px solid var(--line); background: var(--raised) } .list td { padding: 10px 20px; border-bottom: 1px solid var(--line) } .list tr:last-child td { border-bottom: 0 }
+.conns { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)) } .conn { padding: 18px 20px; display: grid; gap: 12px; border-top: 4px solid var(--c); align-content: start } .conn h2 { padding: 0; font-size: 17px } .conn .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.drop { border: 1.5px dashed var(--line2); border-radius: 12px; display: grid; place-content: center; justify-items: center; gap: 8px; min-height: 180px; background: none; cursor: pointer; color: var(--muted); padding: 18px; text-align: center } .drop:hover { border-color: var(--ac); color: var(--text) }
+pre.code { font: 13px/1.65 var(--mono); padding: 14px 18px; overflow: auto; background: var(--sunken); border-radius: var(--r); white-space: pre } .k { color: var(--ink); font-weight: 600 } .st { color: var(--ok) } .nu { color: var(--warn) } .cm { color: var(--faint) }
+
+.sqlp { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) 250px } .sqlp > div { display: grid; grid-template-rows: auto minmax(130px, 34%) auto minmax(0, 1fr) } .sqlp > section { border-left: 1px solid var(--line); background: var(--panel); padding: 16px; overflow: auto } .sqlp section h3 { font-size: 13px; color: var(--muted); margin: 0 0 8px; font-weight: 600 } .sqlp section button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 7px; cursor: pointer; margin-bottom: 2px } .sqlp section button:hover { background: var(--raised) } .sqlp section small { display: block; color: var(--faint); font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.edit { position: relative; background: var(--panel); overflow: hidden; border-block: 1px solid var(--line) } .edit pre, .edit textarea { position: absolute; inset: 0; padding: 14px 20px; margin: 0; font: 14px/1.7 var(--mono); white-space: pre-wrap; overflow: auto; border: 0 } .edit textarea { background: none; color: transparent; caret-color: var(--text); resize: none; outline: 0 }
+
+.dia { position: relative; height: 100%; overflow: auto; background: radial-gradient(var(--line2) 1px, transparent 1.2px) 0 0/22px 22px } .dia svg.w { position: absolute; left: 0; top: 0; width: 1040px; height: 640px; pointer-events: none } .ent { position: absolute; width: 226px; background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; overflow: hidden; box-shadow: 0 4px 14px #0001; cursor: pointer; text-align: left; padding: 0 } .ent:hover { border-color: var(--ac) } .ent b { display: flex; justify-content: space-between; padding: 8px 12px; background: var(--soft); font: 600 13px var(--mono) } .ent div { display: flex; justify-content: space-between; padding: 4px 12px; font: 12.5px var(--mono); border-top: 1px solid var(--line) } .ent div i { font-style: normal; color: var(--faint) }
+
+.snap { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 16px; padding: 14px 20px; border-top: 1px solid var(--line); align-items: start } .snap pre { margin-top: 8px; font: 12.5px/1.6 var(--mono); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere }
+
+.scrim { position: fixed; inset: 0; background: #060a10a6; display: grid; place-items: center; padding: 20px; z-index: 50 } .dlg { background: var(--panel); border: 1px solid var(--line2); border-radius: 14px; width: min(660px, 100%); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 24px 70px #0006 } .dlg header, .dlg footer { padding: 17px 22px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap } .dlg header h2 { font-size: 18px; letter-spacing: -.015em } .dlg header p { width: 100%; color: var(--muted) } .dlg footer { border-top: 1px solid var(--line); justify-content: flex-end } .dlg .bd { padding: 2px 22px 20px; overflow: auto; display: grid; gap: 14px }
+.note { display: flex; gap: 10px; padding: 10px 13px; border-radius: var(--r); background: var(--okbg); color: var(--ok); font-size: 13.5px } .note.warn { background: var(--warnbg); color: var(--warn) }
+label.f { display: grid; gap: 5px; font-weight: 600; font-size: 13px } label.f small { font-weight: 400; color: var(--faint) }
+.colrow { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto auto 34px; gap: 8px; align-items: center; font-size: 13px }
+.drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(430px, 100%); background: var(--panel); border-left: 1px solid var(--line2); box-shadow: -20px 0 60px #0004; z-index: 45; display: flex; flex-direction: column } .drawer header { display: flex; align-items: center; gap: 10px; padding: 17px 20px; border-bottom: 1px solid var(--line) } .drawer h2 { font-size: 17px } .drawer .bd { overflow: auto; padding: 18px 20px; display: grid; gap: 13px; flex: 1; align-content: start }
+.pal { align-self: start; margin-top: 9vh } .pal input { border: 0; background: none; outline: 0; font-size: 17px; padding: 17px 20px; width: 100%; border-bottom: 1px solid var(--line) } .pal ul { list-style: none; margin: 0; padding: 8px; overflow: auto } .pal li button { display: flex; gap: 12px; align-items: center; width: 100%; padding: 9px 12px; border: 0; background: none; border-radius: 7px; cursor: pointer; text-align: left } .pal li:first-child button, .pal li button:hover { background: var(--soft) } .pal li small { margin-left: auto; color: var(--faint) }
+#toast { position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%); background: light-dark(#141a21, #e6eaf0); color: light-dark(#fff, #0c0f13); padding: 10px 12px 10px 18px; border-radius: 10px; display: none; align-items: center; gap: 14px; z-index: 60; box-shadow: 0 12px 34px #0005; max-width: calc(100vw - 32px) } #toast.on { display: flex } #toast button { background: transparent; border: 1px solid currentColor; border-radius: 6px; height: 30px; padding: 0 12px; font-weight: 600; cursor: pointer }
+#burger { display: none }
+@media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr) } aside { position: fixed; inset: 0 auto 0 0; width: 280px; z-index: 48; transform: translateX(-102%); transition: transform .18s } aside.open { transform: none; box-shadow: 0 0 60px #0008 } #burger { display: grid; place-items: center; width: 34px; height: 32px; border: 0; background: none; padding: 0; flex: none; cursor: pointer } .sqlp { grid-template-columns: minmax(0, 1fr) } .sqlp > section { display: none } .full > .head, .full > .tools, .status, #bar, .guard { padding-inline: 16px } .pad { padding: 18px 16px 32px } .snap { grid-template-columns: minmax(0, 1fr) auto } .snap > :first-child { grid-column: 1 / -1 } .card { overflow-x: auto } .colrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 34px } .colrow label { display: none } .hidem { display: none } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+</style>
+</head>
+<body>
+<div id="kit"></div>
+<div class="app"><aside id="side"></aside><main><div class="tabs" id="tabs"></div><div id="guard"></div><div id="page"></div><div id="bar"></div></main></div>
+<div id="over"></div><div id="toast" role="status"></div>
+<script>
+{
+const $ = (s) => document.querySelector(s), esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const P = { db: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3', table: 'M4 5h16v14H4zM4 10h16M10 10v9', sql: 'M5 7l5 5-5 5M12 18h7', dia: 'M4 4h6v5H4zM14 15h6v5h-6zM7 9v8h7', hist: 'M4 12a8 8 0 1 0 3-6.2L4 8M4 4v4h4M12 8v4l3 2', plug: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', gear: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', key: 'M8 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 12h9M17 12v4M21 12v3', link: 'M9 15l6-6M11 6l1-1a4 4 0 0 1 6 6l-1 1M13 18l-1 1a4 4 0 0 1-6-6l1-1', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l4 4', trash: 'M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3', open: 'M9 4H4v16h16v-5M13 4h7v7M20 4l-9 9', down: 'M12 4v11M7 11l5 5 5-5M5 20h14', filter: 'M4 5h16l-6 8v6l-4-2v-4z', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3', check: 'M5 12l5 5 9-10', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', play: 'M7 5l11 7-11 7z', caret: 'M7 10l5 5 5-5', menu: 'M4 7h16M4 12h16M4 17h16', copy: 'M9 9h11v11H9zM5 15H4V4h11v1' }
+const I = (n) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[n]}"/></svg>`
+const copy = (o) => JSON.parse(JSON.stringify(o))
+
+// ---------- sample data ----------
+const C = (name, type, o = {}) => ({ name, type, ...o })
+const people = [['Adaeze Okafor', 'Enugu'], ['Tunde Bakare', 'Lagos'], ['Zainab Musa', 'Kano'], ['Efe Oghene', 'Warri'], ['Ngozi Eze', 'Owerri'], ['Ibrahim Sani', 'Kaduna'], ['Folake Adeyemi', 'Ibadan'], ['Kelechi Nwosu', 'Aba'], ['Amina Bello', 'Abuja'], ['Osas Igbinedion', 'Benin City'], ['Yemi Alabi', 'Lagos'], ['Halima Yusuf', 'Jos'], ['Chidi Obi', 'Onitsha'], ['Bisi Ogunleye', 'Abeokuta']]
+const goods = [['Ankara tote bag', 8500, 42], ['Leather sandals', 14500, 18], ['Shea butter 250g', 3200, 120], ['Adire scarf', 6000, 35], ['Beaded bracelet', 2500, 64], ['Raffia sun hat', 7800, 0], ['Clay soup bowl', 4900, 27], ['Palm oil soap', 1800, 88]]
+const pad = (n) => String(n).padStart(2, '0'), states = ['paid', 'paid', 'pending', 'shipped', 'paid', 'cancelled', 'shipped']
+function shop() {
+  const customers = people.map(([n, city], i) => ({ id: i + 1, name: n, email: n.toLowerCase().replace(' ', '.') + '@example.com', city, phone: i % 4 === 2 ? null : '0800 555 0' + (110 + i * 7), wallet_balance: (i * 3700 + 1250) % 26000, created_at: `2026-${pad(3 + i % 8)}-${pad(2 + i * 2 % 26)} 0${i % 9 + 1}:15:00` }))
+  const products = goods.map(([name, price, stock], i) => ({ id: i + 1, name, price, stock, is_active: stock ? 1 : 0 }))
+  const orders = [], order_items = [], payments = []
+  for (let i = 0; i < 16; i++) {
+    const o = { id: 1041 + i, customer_id: i * 5 % 14 + 1, status: states[i % 7], total: 0, placed_at: `2026-12-${pad(6 + i)} 1${i % 9}:${pad(i * 7 % 60)}:00` }
+    for (let k = 0; k <= i % 3; k++) { const p = products[(i * 3 + k) % 8], qty = (i + k) % 3 + 1; order_items.push({ id: order_items.length + 1, order_id: o.id, product_id: p.id, quantity: qty, unit_price: p.price }); o.total += qty * p.price }
+    orders.push(o); if (/paid|shipped/.test(o.status)) payments.push({ id: payments.length + 1, order_id: o.id, provider: i % 2 ? 'Paystack' : 'Flutterwave', amount: o.total, paid_at: o.placed_at })
+  }
+  const id = C('id', 'INTEGER', { pk: 1 })
+  return { customers: { cols: [id, C('name', 'TEXT', { nn: 1 }), C('email', 'TEXT', { nn: 1, uq: 1 }), C('city', 'TEXT'), C('phone', 'TEXT'), C('wallet_balance', 'INTEGER', { nn: 1, def: '0' }), C('created_at', 'DATETIME')], rows: customers },
+    orders: { cols: [id, C('customer_id', 'INTEGER', { nn: 1, fk: 'customers' }), C('status', 'TEXT', { nn: 1, def: "'pending'" }), C('total', 'INTEGER', { nn: 1 }), C('placed_at', 'DATETIME')], rows: orders },
+    order_items: { cols: [id, C('order_id', 'INTEGER', { nn: 1, fk: 'orders' }), C('product_id', 'INTEGER', { nn: 1, fk: 'products' }), C('quantity', 'INTEGER', { nn: 1 }), C('unit_price', 'INTEGER', { nn: 1 })], rows: order_items },
+    products: { cols: [id, C('name', 'TEXT', { nn: 1 }), C('price', 'INTEGER', { nn: 1 }), C('stock', 'INTEGER', { nn: 1, def: '0' }), C('is_active', 'BOOLEAN', { def: '1' })], rows: products },
+    payments: { cols: [id, C('order_id', 'INTEGER', { nn: 1, fk: 'orders' }), C('provider', 'TEXT'), C('amount', 'INTEGER', { nn: 1 }), C('paid_at', 'DATETIME')], rows: payments } }
+}
+const DB = {
+  shop: { type: 'SQLite', at: './data/shop.sqlite', c: '#2fa37c', t: shop() },
+  analytics: { type: 'SQLite', at: './data/analytics.sqlite', c: '#e0912f', t: {
+    sessions: { cols: [C('id', 'INTEGER', { pk: 1 }), C('device', 'TEXT'), C('started_at', 'DATETIME')], rows: ['iPhone', 'Android', 'Windows', 'Android', 'Mac'].map((device, i) => ({ id: i + 1, device, started_at: `2026-12-2${i % 3} 09:${pad(i * 11)}:00` })) },
+    page_views: { cols: [C('id', 'INTEGER', { pk: 1 }), C('session_id', 'INTEGER', { nn: 1, fk: 'sessions' }), C('path', 'TEXT', { nn: 1 }), C('ms', 'INTEGER')], rows: ['/', '/shop', '/shop/3', '/cart', '/', '/shop', '/checkout', '/', '/shop/7'].map((path, i) => ({ id: i + 1, session_id: i % 5 + 1, path, ms: 320 + i * 173 % 900 })) } } },
+  production: { type: 'PostgreSQL', at: '${DATABASE_URL}', c: '#e0405a', t: shop(), locked: true, later: true },
+}
+// ---------- state ----------
+const S = { view: 'rows', db: 'shop', table: 'customers', mode: 'rows', tabs: [['shop', 'customers'], ['shop', 'orders'], ['analytics', 'page_views']], auto: false, ed: {}, ins: {}, del: {}, q: '', filter: null, sort: null, sel: null, picked: {}, over: null, snaps: {}, saved: null }
+const now = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+S.snaps.shop = [{ at: '16:42', what: 'Updated 2 rows in products', sql: ['UPDATE "products" SET "stock" = 42 WHERE "id" = 1;', 'UPDATE "products" SET "stock" = 18 WHERE "id" = 2;'] }, { at: '15:10', what: 'Before trying the new discount rules', manual: 1, sql: [] }, { at: '11:27', what: 'Deleted 1 row from customers', sql: ['DELETE FROM "customers" WHERE "id" = 15;'] }]
+const T = (t = S.table, d = S.db) => DB[d].t[t], id = (d = S.db, t = S.table) => d + '.' + t
+const isNum = (c) => /INT|REAL|NUM|BOOL/.test(c.type)
+const lit = (v, c) => v === null || v === undefined ? 'NULL' : isNum(c) && v !== '' && !isNaN(v) ? String(v) : "'" + String(v).replace(/'/g, "''") + "'"
+function changes(k = id()) {
+  const [d, t] = k.split('.'), cols = DB[d].t[t]?.cols || [], out = []
+  for (const r of S.del[k] || []) out.push(`DELETE FROM "${t}" WHERE "id" = ${r};`)
+  for (const [r, set] of Object.entries(S.ed[k] || {})) if (!(S.del[k] || []).includes(+r)) out.push(`UPDATE "${t}" SET ${Object.entries(set).map(([c, v]) => `"${c}" = ${lit(v, cols.find((x) => x.name === c))}`).join(', ')} WHERE "id" = ${r};`)
+  for (const row of S.ins[k] || []) { const cs = cols.filter((c) => row[c.name] !== undefined && !c.pk); out.push(cs.length ? `INSERT INTO "${t}" (${cs.map((c) => `"${c.name}"`).join(', ')}) VALUES (${cs.map((c) => lit(row[c.name], c)).join(', ')});` : `INSERT INTO "${t}" DEFAULT VALUES;`) }
+  return out
+}
+const hl = (s) => esc(s).replace(/(&#39;(?:(?!&#39;).)*&#39;)|(--[^\n]*)|\b(SELECT|FROM|WHERE|JOIN|LEFT|ON|GROUP|ORDER|BY|LIMIT|DESC|AS|COUNT|SUM|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|NOT|NULL|PRIMARY|KEY|UNIQUE|DEFAULT|REFERENCES|AND|IN|INTEGER|TEXT|DATETIME|BOOLEAN|REAL|BLOB)\b|\b(\d+)\b(?!;?\w*#)/g, (m, a, b, c, d) => a ? `<span class="st">${a}</span>` : b ? `<span class="cm">${b}</span>` : c ? `<span class="k">${c}</span>` : d && !/^39$/.test(d) ? `<span class="nu">${d}</span>` : m)
+const ddl = (t, cols) => `CREATE TABLE "${t}" (\n${cols.map((c) => `  "${c.name}" ${c.type}${c.pk ? ' PRIMARY KEY' : ''}${c.nn ? ' NOT NULL' : ''}${c.uq ? ' UNIQUE' : ''}${c.def ? ' DEFAULT ' + c.def : ''}${c.fk ? ` REFERENCES "${c.fk}" ("id")` : ''}`).join(',\n')}\n);`
+const locked = () => DB[S.db].locked
+
+// ---------- views ----------
+function kit() {
+  const r = document.documentElement
+  $('#kit').innerHTML = `<b>dbman mockup</b><span>Sample data. Pick a colour:</span>${[['cobalt', '#3f6ff0'], ['teal', '#17a0ab'], ['plum', '#c04fa3']].map(([n, c]) => `<button class="sw ${r.dataset.accent === n ? 'on' : ''}" style="background:${c}" data-a="accent:${n}" aria-label="${n}" title="${n}"></button>`).join('')}<button data-a="theme">Light / dark</button><span>Jump to:</span>${[['Search', 'over:pal'], ['Row details', 'demo:drawer'], ['Review and save', 'demo:review'], ['New table', 'over:newt'], ['Production guard', 'demo:prod'], ['Add database', 'over:addc']].map(([l, a]) => `<button data-a="${a}">${l}</button>`).join('')}`
+}
+function side() {
+  const d = DB[S.db], names = Object.keys(d.t), nav = [['rows', 'table', 'Tables', names.length], ['sql', 'sql', 'SQL editor'], ['dia', 'dia', 'Diagram'], ['snaps', 'hist', 'Snapshots', (S.snaps[S.db] || []).length || ''], ['conns', 'plug', 'Databases', 3], ['cfg', 'gear', 'Settings']]
+  $('#side').innerHTML = `<div class="brand"><span class="logo">${I('db')}</span><span>dbman<small>by MLabs</small></span></div>
+  <button class="dbpick" data-a="over:pick" style="--c:${d.c}"><span class="dot"></span><div><strong>${S.db}</strong><small>${d.type}${d.locked ? ', read-only' : ''}</small></div>${I('caret')}</button>
+  <nav>${nav.map(([v, i, l, n]) => `<button class="${S.view === v ? 'on' : ''}" data-a="view:${v}">${I(i)}${l}<span class="n">${n ?? ''}</span></button>`).join('')}</nav>
+  <div class="tables"><h3>Tables in ${S.db}<button class="b q s" style="padding:0 6px" data-a="over:newt" aria-label="New table" title="New table">${I('plus')}</button></h3>${names.map((t) => `<button class="tbl ${S.view === 'rows' && S.table === t ? 'on' : ''}" data-a="open:${S.db}:${t}">${I('table')}${t}${changes(id(S.db, t)).length ? '<em title="Unsaved changes"></em>' : ''}<span class="n">${d.t[t].rows.length}</span></button>`).join('')}</div>
+  <div class="foot"><div class="serve"><div style="--c:var(--ok)"><span class="dot"></span><strong>Running</strong><span class="sp"></span><button class="b q s" style="padding:0 6px;height:24px" data-a="say:Link copied" aria-label="Copy link">${I('copy')}</button></div><span class="mono">localhost:4051</span><span class="muted">4050 was busy</span></div><div class="made"><span>dbman v0.1.0</span><span>dbman.yaml</span></div></div>`
+}
+function tabs() {
+  $('#tabs').innerHTML = `<button id="burger" data-a="burger" aria-label="Menu">${I('menu')}</button>` + S.tabs.map(([d, t], i) => `<div class="tab ${S.view === 'rows' && S.db === d && S.table === t ? 'on' : ''}" style="--c:${DB[d].c}" data-a="open:${d}:${t}" role="button" tabindex="0"><span class="dot"></span><span><i>${d} / </i>${t}</span><button class="x" data-a="close:${i}" aria-label="Close ${t}">${I('x')}</button></div>`).join('') + `<button class="b q s" data-a="over:pal" aria-label="Open a table" title="Open a table">${I('plus')}</button><span class="sp"></span><button class="b q s hidem" data-a="say:This tab would open in its own browser window" title="Open in a new window">${I('open')} New window</button>`
+  $('#guard').innerHTML = DB[S.db].type === 'PostgreSQL' && S.view !== 'conns' ? `<div class="guard">${I('lock')}Production database<span>${locked() ? 'Read-only until you unlock it.' : 'Unlocked. Every change needs a review.'}</span><button data-a="${locked() ? 'over:unlock' : 'lock'}">${locked() ? 'Unlock editing' : 'Lock again'}</button></div>` : ''
+}
+function visible() {
+  const k = id(); let r = T().rows.map((x) => ({ x, v: { ...x, ...(S.ed[k]?.[x.id] || {}) } }))
+  if (S.q) r = r.filter(({ v }) => Object.values(v).some((y) => String(y ?? '').toLowerCase().includes(S.q.toLowerCase())))
+  if (S.filter) r = r.filter(({ v }) => String(v[S.filter[0]] ?? '').toLowerCase().includes(S.filter[1].toLowerCase()))
+  if (S.sort) { const [c, d] = S.sort; r.sort((a, b) => (a.v[c] > b.v[c] ? 1 : a.v[c] < b.v[c] ? -1 : 0) * d) }
+  return r
+}
+const cell = (v, c) => v === null || v === undefined ? `<span class="null">${v === null ? 'NULL' : c.pk ? 'auto' : c.def ? 'default' : 'NULL'}</span>` : c.fk ? `<button class="fk" data-a="jump:${c.fk}:${esc(v)}" title="Open in ${c.fk}">${esc(v)}</button>` : esc(v)
+function gridHTML() {
+  const k = id(), t = T(), dels = S.del[k] || []
+  return `<table class="grid"><thead><tr><th class="chk"></th>${t.cols.map((c) => `<th data-a="sort:${c.name}"><span>${c.pk ? I('key') : c.fk ? I('link') : ''}${c.name}${S.sort?.[0] === c.name ? (S.sort[1] > 0 ? ' ↑' : ' ↓') : ''}</span><small>${c.type.toLowerCase()}</small></th>`).join('')}</tr></thead><tbody>
+  ${(S.ins[k] || []).map((r, n) => `<tr class="new"><td class="chk"><button data-a="unins:${n}" aria-label="Remove new row">${I('x')}</button></td>${t.cols.map((c) => `<td data-r="n${n}" data-c="${c.name}" class="${isNum(c) ? 'num' : ''}">${cell(r[c.name], c)}</td>`).join('')}</tr>`).join('')}
+  ${visible().map(({ x, v }) => `<tr class="${dels.includes(x.id) ? 'del' : ''}"><td class="chk"><input type="checkbox" data-pick="${x.id}" ${S.picked[x.id] ? 'checked' : ''} aria-label="Select row ${x.id}"><button data-a="drawer:${x.id}" aria-label="Open row ${x.id}" title="Row details">${I('open')}</button></td>${t.cols.map((c) => `<td data-r="${x.id}" data-c="${c.name}" class="${isNum(c) ? 'num ' : ''}${S.ed[k]?.[x.id] && c.name in S.ed[k][x.id] ? 'chg ' : ''}${S.sel && S.sel[0] == x.id && S.sel[1] === c.name ? 'sel' : ''}">${cell(v[c.name], c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+}
+const V = {
+  rows() {
+    const t = T(), n = visible().length, picks = Object.keys(S.picked).filter((p) => S.picked[p]).length
+    const head = `<div class="head"><h1>${S.table}</h1><span class="pill">${t.rows.length} rows</span><span class="sp"></span><div class="seg">${[['rows', 'Rows'], ['structure', 'Structure']].map(([m, l]) => `<button class="${S.mode === m ? 'on' : ''}" data-a="mode:${m}">${l}</button>`).join('')}</div></div>`
+    if (S.mode === 'structure') return structure(head)
+    return `<div class="full">${head}<div class="tools"><div class="find">${I('search')}<input class="in" id="q" placeholder="Search all columns" value="${esc(S.q)}" aria-label="Search rows"></div>${S.filter ? `<button class="b" data-a="unfilter">${esc(S.filter[0])} contains “${esc(S.filter[1])}” ${I('x')}</button>` : `<button class="b" data-a="over:filter">${I('filter')} Filter</button>`}<span class="sp"></span>${picks ? `<button class="b d" data-a="delete" ${locked() ? 'disabled' : ''}>${I('trash')} Delete ${picks}</button>` : ''}<button class="b" data-a="over:export">${I('down')} Export</button><button class="b p" data-a="insert" ${locked() ? 'disabled' : ''}>${I('plus')} Add row</button></div>
+    <div class="gridwrap" id="gw">${gridHTML()}</div>
+    <div class="status"><button class="sync ${S.auto ? 'on' : ''}" data-a="auto" role="switch" aria-checked="${S.auto}" ${locked() ? 'disabled' : ''}><s></s>Auto-sync ${S.auto ? 'on: edits save at once' : 'off'}</button><span class="sp"></span><span id="cnt">Showing ${n} of ${t.rows.length}</span><span class="hidem">Double-click to edit, <kbd>⌘ K</kbd> to search</span></div></div>`
+  },
+  sql() {
+    return `<div class="sqlp"><div><div class="head" style="padding:18px 20px 12px"><h1>Top customers</h1><span class="pill ac">Saved in the repo</span><span class="sp"></span><button class="b" data-a="say:The query plan would show here">Explain</button><button class="b" data-a="say:Saved to .dbman/queries/top-customers.sql">Save</button><button class="b p" data-a="run">${I('play')} Run</button></div>
+    <div class="edit"><pre id="hl" aria-hidden="true"></pre><textarea id="sql" spellcheck="false" aria-label="SQL">SELECT c.name, COUNT(o.id) AS orders, SUM(o.total) AS spent
+FROM customers c
+JOIN orders o ON o.customer_id = c.id
+WHERE o.status IN ('paid', 'shipped')
+GROUP BY c.id
+ORDER BY spent DESC LIMIT 6;</textarea></div><div class="status" id="rs"></div><div class="gridwrap" id="res"></div></div>
+    <section><h3>Saved queries</h3>${[['Top customers', 'top-customers.sql'], ['Unpaid orders', 'unpaid-orders.sql'], ['Low stock', 'low-stock.sql']].map(([a, b]) => `<button data-a="say:${a} would open in a new tab">${a}<small>${b}</small></button>`).join('')}<h3 style="margin-top:18px">Recent</h3>${['SELECT * FROM payments', 'SELECT count(*) FROM orders'].map((q) => `<button data-a="say:Added to the editor"><small style="color:var(--text)">${q}</small></button>`).join('')}</section></div>`
+  },
+  dia() {
+    const pos = S.db === 'analytics' ? { sessions: [60, 60], page_views: [400, 100] } : { customers: [40, 50], orders: [390, 40], payments: [740, 40], order_items: [740, 290], products: [390, 330] }
+    return `<div class="dia"><svg class="w" id="wires"></svg>${Object.entries(DB[S.db].t).map(([n, t], i) => { const [x, y] = pos[n] || [40, 330 + i * 10]; return `<button class="ent" id="e-${n}" style="left:${x}px;top:${y}px" data-a="open:${S.db}:${n}"><b>${n}<span class="faint">${t.rows.length}</span></b>${t.cols.map((c) => `<div data-f="${c.name}"><span>${c.name}</span><i>${c.pk ? 'key' : c.fk ? 'link' : c.type.toLowerCase()}</i></div>`).join('')}</button>` }).join('')}</div>`
+  },
+  snaps() {
+    const s = S.snaps[S.db] || []
+    return `<div class="pad"><div class="head"><h1>Snapshots</h1><span class="sp"></span><button class="b p" data-a="snap">${I('plus')} Take a snapshot</button><p>dbman copies ${S.db} before every change, so you can go back. The newest 20 automatic copies are kept; ones you take yourself stay until you delete them.</p></div>
+    <div class="card"><h2>Today</h2>${s.map((x, i) => `<div class="snap"><span class="mono muted">${x.at}</span><div><strong>${esc(x.what)}</strong> ${x.manual ? '<span class="pill ac">Yours</span>' : ''}${x.sql.length ? `<pre>${x.sql.slice(0, 3).map(hl).join('\n')}${x.sql.length > 3 ? `\nand ${x.sql.length - 3} more` : ''}</pre>` : ''}</div><button class="b s" data-a="restore:${i}">${I('undo')} ${i || x.manual ? 'Go back' : 'Undo'}</button></div>`).join('') || '<div class="snap"><span></span><span class="muted">No changes yet, so no snapshots.</span></div>'}</div></div>`
+  },
+  conns() {
+    return `<div class="pad"><div class="head"><h1>Databases</h1><span class="pill">3</span><span class="sp"></span><button class="b p" data-a="over:addc">${I('plus')} Add database</button><p>Everything in this project's dbman.yaml. Open as many as you like side by side.</p></div><div class="conns">${Object.entries(DB).map(([n, d]) => `<div class="card conn" style="--c:${d.c}"><h2>${n}<span class="sp"></span><span class="pill ${d.later ? 'warn' : 'ok'}">${d.later ? 'Later release' : 'Connected'}</span></h2><div class="mono muted" style="overflow-wrap:anywhere">${esc(d.at)}</div><div class="row"><span class="pill">${d.type}</span><span class="pill">${Object.keys(d.t).length} tables</span>${d.locked ? '<span class="pill bad">Read-only</span>' : ''}</div><div class="row"><button class="b s" data-a="open:${n}:${Object.keys(d.t)[0]}">Open</button><button class="b q s" data-a="say:${n} would open in its own window">${I('open')} New window</button></div></div>`).join('')}<button class="drop" data-a="over:addc">${I('down')}<span>Drop a .sqlite file here,<br>or add a database</span></button></div></div>`
+  },
+  cfg() {
+    const row = (a, b, c) => `<tr><td><strong style="font-weight:600">${a}</strong><br><span class="muted">${b}</span></td><td style="text-align:right">${c}</td></tr>`
+    return `<div class="pad"><div class="head"><h1>Settings</h1><p>Shared settings live in dbman.yaml, so your team gets the same setup. Auto-sync is personal and stays on this computer.</p></div><div class="card"><table class="list" style="border-top:0">${row('Auto-sync', 'Save each edit at once instead of collecting them', `<button class="sync ${S.auto ? 'on' : ''}" data-a="auto" role="switch" aria-checked="${S.auto}" aria-label="Auto-sync"><s></s></button>`)}${row('Snapshots kept', 'Automatic copies per database', '<span class="mono">20</span>')}${row('Largest automatic snapshot', 'Bigger databases warn you that undo is off', '<span class="mono">256 MB</span>')}${row('Port', 'The next free port is used when it is busy', '<span class="mono">4050</span>')}</table></div>
+    <div class="card"><h2>dbman.yaml</h2><pre class="code" style="border-radius:0 0 12px 12px">version: 1\nserver:\n  port: 4050\nsnapshots:\n  keep: 20\n  maxSizeMB: 256\nconnections:\n  - name: shop\n    type: sqlite\n    path: ./data/shop.sqlite\n  - name: analytics\n    type: sqlite\n    path: ./data/analytics.sqlite\n  - name: production\n    type: pgsql\n    url: \${DATABASE_URL}\n    readOnly: true</pre></div></div>`
+  },
+}
+function structure(head) {
+  const t = T(), refs = t.cols.filter((c) => c.fk)
+  return `<div class="pad">${head}<div class="card"><h2>Columns<span class="sp"></span><button class="b s" data-a="say:Add column would open here" ${locked() ? 'disabled' : ''}>${I('plus')} Add column</button></h2><div style="overflow-x:auto"><table class="list"><tr><th>Name</th><th>Type</th><th>Rules</th><th>Default</th></tr>${t.cols.map((c) => `<tr><td class="mono">${c.name}</td><td class="mono muted">${c.type}</td><td>${[c.pk && '<span class="pill ac">Primary key</span>', c.nn && '<span class="pill">Required</span>', c.uq && '<span class="pill">Unique</span>', c.fk && `<span class="pill">Links to ${c.fk}</span>`].filter(Boolean).join(' ') || '<span class="faint">None</span>'}</td><td class="mono muted">${c.def ? esc(c.def) : ''}</td></tr>`).join('')}</table></div></div>
+  <div class="card"><h2>Indexes<span class="sp"></span><button class="b s" data-a="say:Add index would open here" ${locked() ? 'disabled' : ''}>${I('plus')} Add index</button></h2><table class="list">${[...t.cols.filter((c) => c.uq).map((c) => [`${S.table}_${c.name}_unique`, c.name, 'Unique']), ...refs.map((c) => [`${S.table}_${c.name}_idx`, c.name, 'Speeds up links'])].map((r) => `<tr><td class="mono">${r[0]}</td><td class="mono muted">${r[1]}</td><td>${r[2]}</td></tr>`).join('') || '<tr><td class="muted">No extra indexes.</td></tr>'}</table></div>
+  <div class="card"><h2>Definition</h2><pre class="code" style="border-radius:0 0 12px 12px">${hl(ddl(S.table, t.cols))}</pre></div><div><button class="b d" data-a="say:You would type the table name to confirm" ${locked() ? 'disabled' : ''}>${I('trash')} Drop table</button></div></div>`
+}
+const dlg = (title, sub, body, foot, cls = '') => `<div class="scrim" data-a="shut"><div class="dlg ${cls}" role="dialog" aria-modal="true" aria-label="${title}" data-a="stay"><header><h2>${title}</h2>${sub ? `<p>${sub}</p>` : ''}</header><div class="bd">${body}</div><footer>${foot}</footer></div></div>`
+const cancel = '<button class="b" data-a="shut">Cancel</button>'
+let draft = { name: 'coupons', cols: [C('id', 'INTEGER', { pk: 1 }), C('code', 'TEXT', { nn: 1, uq: 1 }), C('percent_off', 'INTEGER', { nn: 1 }), C('expires_at', 'DATETIME')] }
+const O = {
+  review() { const c = changes(); return dlg(`Save ${c.length} change${c.length === 1 ? '' : 's'} to ${S.table}?`, 'This is the exact SQL dbman will run, all together or not at all.', `<pre class="code">${c.map(hl).join('\n')}</pre><div class="note">${I('undo')}<span>A snapshot is taken first, so you can undo this.</span></div>`, `<button class="b q" data-a="copysql">${I('copy')} Copy SQL</button><span class="sp"></span>${cancel}<button class="b p" data-a="save">${I('check')} Save changes</button>`) },
+  restore() { const x = S.snaps[S.db][S.ri]; return dlg('Go back to this snapshot?', `${S.db} returns to how it was at ${x.at}, before: ${esc(x.what)}.`, `<div class="note warn">${I('hist')}<span>Anything written after ${x.at} is removed too, including rows your app added. dbman keeps a copy of the current state, so you can come back.</span></div>`, `${cancel}<button class="b p" data-a="dorestore">Go back</button>`) },
+  unlock() { return dlg('Unlock production?', 'You are about to edit a live database. Type its name to continue.', `<label class="f">Database name<input class="in" id="uname" placeholder="production" autocomplete="off"></label>`, `${cancel}<button class="b p" data-a="unlock">Unlock for 15 minutes</button>`) },
+  filter() { return dlg('Filter rows', '', `<label class="f">Column<select class="in" id="fcol">${T().cols.map((c) => `<option>${c.name}</option>`).join('')}</select></label><label class="f">Contains<input class="in" id="fval" autocomplete="off"></label>`, `${cancel}<button class="b p" data-a="filter">Apply filter</button>`) },
+  export() { return dlg(`Export ${S.table}`, 'Your current search and filters are applied.', `<div class="tools">${['CSV', 'JSON', 'SQL'].map((f) => `<button class="b" data-a="say:${f} file would download">${I('down')} ${f}</button>`).join('')}</div>`, cancel) },
+  addc() { return dlg('Add a database', 'It is saved to dbman.yaml, the same as running dbman add.', `<div class="seg" style="width:fit-content"><button class="on">SQLite</button><button data-a="say:PostgreSQL comes in a later release">PostgreSQL</button><button data-a="say:MySQL comes in a later release">MySQL</button></div><label class="f">Name<input class="in" id="cn" value="blog"></label><label class="f">File<input class="in mono" id="cp" value="./data/blog.sqlite"><small>You can use variables, such as \${DB_PATH}</small></label><label style="display:flex;gap:9px;align-items:center"><input type="checkbox" id="cc" checked> Create the file if it doesn't exist</label>`, `${cancel}<button class="b p" data-a="say:blog would be added and opened">Add and open</button>`) },
+  newt() { return dlg('New table', '', `<label class="f">Table name<input class="in mono" id="tn" value="${esc(draft.name)}"></label><div style="display:grid;gap:8px">${draft.cols.map((c, i) => `<div class="colrow"><input class="in mono" data-d="${i}:name" value="${esc(c.name)}" aria-label="Column ${i + 1} name"><select class="in" data-d="${i}:type" aria-label="Column ${i + 1} type">${['INTEGER', 'TEXT', 'REAL', 'BOOLEAN', 'DATETIME', 'BLOB'].map((y) => `<option ${y === c.type ? 'selected' : ''}>${y}</option>`).join('')}</select><label><input type="checkbox" data-d="${i}:nn" ${c.nn ? 'checked' : ''} ${c.pk ? 'disabled' : ''}> Required</label><label><input type="checkbox" data-d="${i}:uq" ${c.uq ? 'checked' : ''} ${c.pk ? 'disabled' : ''}> Unique</label>${c.pk ? `<span title="Primary key" style="color:var(--ink);padding-left:8px">${I('key')}</span>` : `<button class="b q s" style="padding:0 8px" data-a="dcol:${i}" aria-label="Remove column">${I('x')}</button>`}</div>`).join('')}</div><div><button class="b s" data-a="acol">${I('plus')} Add column</button></div><pre class="code" id="dsql">${hl(ddl(draft.name, draft.cols))}</pre>`, `${cancel}<button class="b p" data-a="maket" ${locked() ? 'disabled' : ''}>Create table</button>`) },
+  pick() { return dlg('Switch database', '', Object.entries(DB).map(([n, d]) => `<button class="dbpick" style="margin:0;--c:${d.c}" data-a="open:${n}:${Object.keys(d.t)[0]}"><span class="dot"></span><div><strong>${n}</strong><small>${d.type}, ${Object.keys(d.t).length} tables</small></div>${n === S.db ? I('check') : ''}</button>`).join(''), `${cancel}<button class="b p" data-a="over:addc">${I('plus')} Add database</button>`) },
+  pal() { return `<div class="scrim" data-a="shut"><div class="dlg pal" role="dialog" aria-label="Search" data-a="stay"><input id="pq" placeholder="Go to a table or do something" autocomplete="off" aria-label="Search"><ul id="pl"></ul></div></div>` },
+  drawer() {
+    const r = T().rows.find((x) => x.id === S.row), v = { ...r, ...(S.ed[id()]?.[S.row] || {}) }
+    const back = Object.entries(DB[S.db].t).flatMap(([n, t]) => t.cols.filter((c) => c.fk === S.table).map((c) => [n, c.name, t.rows.filter((x) => x[c.name] === S.row).length]))
+    return `<div class="drawer" role="dialog" aria-label="Row details"><header><h2>${S.table} <span class="mono muted">#${S.row}</span></h2><span class="sp"></span><button class="b q s" data-a="shut" aria-label="Close">${I('x')}</button></header><div class="bd">${T().cols.map((c) => `<label class="f"><span>${c.name} <small>${c.type.toLowerCase()}${c.nn ? ', required' : ''}</small></span><input class="in mono" data-row="${c.name}" value="${v[c.name] === null ? '' : esc(v[c.name])}" placeholder="${v[c.name] === null ? 'NULL' : ''}" ${c.pk || locked() ? 'disabled' : ''}></label>`).join('')}${back.length ? `<h3 style="font-size:14px;margin-top:6px">Linked rows</h3>${back.map(([n, c, k]) => `<button class="b" style="justify-content:space-between" data-a="jumpc:${n}:${c}:${S.row}"><span>${I('link')} ${n}</span><span class="n">${k}</span></button>`).join('')}` : ''}</div></div>`
+  },
+}
+O.pal.items = () => [...Object.entries(DB).flatMap(([d, x]) => Object.keys(x.t).map((t) => [t, d, 'table', `open:${d}:${t}`])), ['New SQL query', 'Action', 'sql', 'view:sql'], ['Create a table', 'Action', 'plus', 'over:newt'], ['Show the diagram', 'Action', 'dia', 'view:dia'], ['Take a snapshot', 'Action', 'hist', 'view:snaps'], ['Turn auto-sync ' + (S.auto ? 'off' : 'on'), 'Action', 'check', 'auto'], ['Add a database', 'Action', 'plug', 'over:addc']]
+const palList = (q) => { $('#pl').innerHTML = O.pal.items().filter((x) => (x[0] + x[1]).toLowerCase().includes(q.toLowerCase())).map(([l, k, i, a]) => `<li><button data-a="${a}">${I(i)}${l}<small>${k}</small></button></li>`).join('') || '<li style="padding:12px" class="muted">Nothing matches.</li>' }
+
+// ---------- drawing ----------
+function bar() {
+  const c = changes(), el = $('#bar'); el.className = c.length && S.view === 'rows' && (!S.auto || S.ins[id()]?.length) ? 'on' : ''
+  el.innerHTML = `<strong>${c.length} unsaved change${c.length === 1 ? '' : 's'}</strong><span class="muted hidem">in ${S.table}. Nothing is written until you save.</span><span class="sp"></span><button class="b" data-a="discard">Discard</button><button class="b p" data-a="over:review">Review and save</button>`
+}
+function over() {
+  $('#over').innerHTML = S.over ? O[S.over]() : ''
+  if (S.over === 'pal') { palList(''); $('#pq').focus() } else if (S.over && S.over !== 'drawer') ($('#over .in') || $('#over .b.p'))?.focus({ preventScroll: true })
+}
+function draw() {
+  const g = $('#gw'), at = g && [g.scrollLeft, g.scrollTop]
+  side(); tabs(); $('#page').innerHTML = V[S.view](); bar(); over()
+  if (at && $('#gw')) { $('#gw').scrollLeft = at[0]; $('#gw').scrollTop = at[1] }
+  if (S.view === 'sql') { paint(); run() } if (S.view === 'dia') wires()
+}
+const paint = () => { $('#hl').innerHTML = hl($('#sql').value) + '\n' }
+function run() {
+  const o = {}; for (const x of DB.shop.t.orders.rows) if (/paid|shipped/.test(x.status)) { const k = o[x.customer_id] ||= { n: 0, s: 0 }; k.n++; k.s += x.total }
+  const r = Object.entries(o).map(([i, v]) => [DB.shop.t.customers.rows.find((c) => c.id == i)?.name ?? 'NULL', v.n, v.s]).sort((a, b) => b[2] - a[2]).slice(0, 6), top = r[0]?.[2] || 1
+  $('#rs').innerHTML = `<span class="pill ok">${I('check')} ${r.length} rows</span><span>Sample result</span><span class="sp"></span><button class="b s" data-a="over:export">${I('down')} Export</button>`
+  $('#res').innerHTML = `<table class="grid"><thead><tr><th>name</th><th>orders</th><th>spent</th><th style="width:40%"></th></tr></thead><tbody>${r.map((x) => `<tr><td>${esc(x[0])}</td><td class="num">${x[1]}</td><td class="num">${x[2].toLocaleString()}</td><td><div style="height:12px;border-radius:3px;background:var(--ac);width:${x[2] / top * 100}%"></div></td></tr>`).join('')}</tbody></table>`
+}
+function wires() {
+  const o = $('.dia'), b = o.getBoundingClientRect(), box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left - b.left + o.scrollLeft, r: r.right - b.left + o.scrollLeft, y: r.top - b.top + o.scrollTop + r.height / 2 } }
+  $('#wires').innerHTML = Object.entries(DB[S.db].t).flatMap(([n, t]) => t.cols.filter((c) => c.fk).map((c) => {
+    const f = box($(`#e-${n} [data-f="${c.name}"]`)), k = box($(`#e-${c.fk} [data-f="id"]`)), rev = f.l > k.r, x1 = rev ? f.l : f.r, x2 = rev ? k.r : k.l, m = (x1 + x2) / 2
+    return `<path d="M${x1} ${f.y}C${m} ${f.y} ${m} ${k.y} ${x2} ${k.y}" fill="none" stroke="var(--ac)" stroke-width="1.8"/><circle cx="${x1}" cy="${f.y}" r="3.500" fill="var(--ac)"/><circle cx="${x2}" cy="${k.y}" r="4" fill="var(--panel)" stroke="var(--ac)" stroke-width="1.8"/>`
+  })).join('')
+}
+let timer
+function say(msg, undo) { const t = $('#toast'); t.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button data-a="undo">Undo</button>' : ''}`; t.className = 'on'; clearTimeout(timer); timer = setTimeout(() => { t.className = '' }, undo ? 8000 : 2600) }
+
+// ---------- actions ----------
+function stage(row, col, val) {
+  const k = id(), c = T().cols.find((x) => x.name === col); let v = val
+  if (val !== null && isNum(c) && val.trim() !== '' && !isNaN(val)) v = +val
+  if (String(row)[0] === 'n') S.ins[k][+String(row).slice(1)][col] = v
+  else { const was = T().rows.find((x) => x.id == row)[col], e = (S.ed[k] ||= {})[row] ||= {}; if (v === was || (was === null && v === '')) delete e[col]; else e[col] = v; if (!Object.keys(e).length) delete S.ed[k][row] }
+  if (S.auto && changes().length && !S.ins[k]?.length) save(); else draw()
+}
+function save() {
+  const k = id(), sql = changes(), t = T(), parts = []; if (!sql.length) return
+  const e = Object.keys(S.ed[k] || {}).length, i = (S.ins[k] || []).length, d = (S.del[k] || []).length
+  if (e) parts.push(`updated ${e}`); if (i) parts.push(`added ${i}`); if (d) parts.push(`deleted ${d}`)
+  const what = parts.join(', ') + ` row${e + i + d === 1 ? '' : 's'} in ${S.table}`
+  ;(S.snaps[S.db] ||= []).unshift({ at: now(), what: what[0].toUpperCase() + what.slice(1), sql, back: copy(DB[S.db].t) })
+  t.rows = t.rows.filter((r) => !(S.del[k] || []).includes(r.id)).map((r) => ({ ...r, ...(S.ed[k]?.[r.id] || {}) }))
+  for (const r of S.ins[k] || []) { const x = { id: Math.max(0, ...t.rows.map((y) => y.id)) + 1 }; for (const c of t.cols) if (!c.pk) x[c.name] = r[c.name] ?? (c.def ? (isNum(c) ? +c.def : c.def.replace(/'/g, '')) : null); t.rows.push(x) }
+  delete S.ed[k]; delete S.ins[k]; delete S.del[k]; S.picked = {}; S.over = null; draw(); say('Saved. ' + S.snaps[S.db][0].what, true)
+}
+function back(i) { const s = S.snaps[S.db][i]; if (!s?.back) { S.over = null; draw(); return say('In the real app, ' + S.db + ' would go back to ' + s.at) } DB[S.db].t = s.back; S.snaps[S.db].splice(0, i + 1); if (!DB[S.db].t[S.table]) S.table = Object.keys(DB[S.db].t)[0]; S.tabs = S.tabs.filter(([d, t]) => DB[d].t[t]); S.over = null; draw(); say('Undone. ' + S.db + ' is back to how it was.') }
+const go = (d, t) => { Object.assign(S, { view: 'rows', db: d, table: t, mode: 'rows', q: '', filter: null, sort: null, sel: null, picked: {}, over: null }); if (!S.tabs.some((x) => x[0] === d && x[1] === t)) S.tabs.push([d, t]); $('#side').classList.remove('open') }
+const A = {
+  accent(n) { document.documentElement.dataset.accent = n; kit() },
+  theme() { const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme:dark)').matches; r.dataset.theme = dark ? 'light' : 'dark' },
+  view(v) { S.view = v; S.over = null; $('#side').classList.remove('open'); draw() }, open(d, t) { go(d, t); draw() }, mode(m) { S.mode = m; draw() },
+  close(i) { const [d, t] = S.tabs[i], on = S.db === d && S.table === t; S.tabs.splice(i, 1); if (on && S.tabs.length) go(...S.tabs[Math.max(0, i - 1)]); else if (!S.tabs.length) S.view = 'conns'; draw() },
+  over(o) { S.over = o; over() }, shut() { S.over = null; draw() }, stay() {}, burger() { $('#side').classList.toggle('open') },
+  sort(c) { S.sort = S.sort?.[0] === c ? (S.sort[1] > 0 ? [c, -1] : null) : [c, 1]; draw() },
+  auto() { S.auto = !S.auto; S.over = null; if (S.auto && changes().length) { S.auto = false; draw(); return say('Save or discard your changes first') } draw(); say(S.auto ? 'Auto-sync is on. Undo still works.' : 'Auto-sync is off. Changes wait for your review.') },
+  insert() { const k = id(); (S.ins[k] ||= []).unshift({}); draw(); if (S.auto) say('Fill in the row, then save it'); $('#gw').scrollTop = 0 }, unins(n) { S.ins[id()].splice(n, 1); draw() },
+  delete() { const k = id(); S.del[k] = [...new Set([...(S.del[k] || []), ...Object.keys(S.picked).filter((p) => S.picked[p]).map(Number)])]; S.picked = {}; S.auto ? save() : draw() },
+  discard() { const k = id(); delete S.ed[k]; delete S.ins[k]; delete S.del[k]; draw(); say('Changes discarded') }, save, undo() { $('#toast').className = ''; back(0) },
+  copysql() { navigator.clipboard?.writeText(changes().join('\n')).then(() => say('SQL copied'), () => say('Copy is blocked here')) },
+  drawer(r) { S.row = +r; S.over = 'drawer'; over() }, jump(t, v) { go(S.db, t); S.filter = null; S.sel = [v, 'id']; draw(); $('#gw .sel')?.scrollIntoView({ block: 'center' }) },
+  jumpc(t, c, v) { go(S.db, t); S.filter = [c, v]; draw() },
+  filter() { const v = $('#fval').value; S.filter = v ? [$('#fcol').value, v] : null; S.over = null; draw() }, unfilter() { S.filter = null; draw() },
+  unlock() { if ($('#uname').value.trim() !== 'production') return say('Type production to unlock it'); DB.production.locked = false; S.over = null; draw() }, lock() { DB.production.locked = true; delete S.ed[id()]; delete S.ins[id()]; delete S.del[id()]; draw() },
+  snap() { (S.snaps[S.db] ||= []).unshift({ at: now(), what: 'Snapshot you took', manual: 1, sql: [], back: copy(DB[S.db].t) }); draw(); say('Snapshot taken') }, restore(i) { S.ri = +i; S.over = 'restore'; over() }, dorestore() { back(S.ri) },
+  acol() { draft.cols.push(C('column_' + (draft.cols.length + 1), 'TEXT')); over() }, dcol(i) { draft.cols.splice(i, 1); over() },
+  maket() { const n = draft.name.trim(); if (!n || T(n)) return say(n ? 'That table already exists' : 'Give the table a name'); (S.snaps[S.db] ||= []).unshift({ at: now(), what: 'Created table ' + n, sql: [ddl(n, draft.cols).replace(/\s+/g, ' ')], back: copy(DB[S.db].t) }); DB[S.db].t[n] = { cols: copy(draft.cols), rows: [] }; go(S.db, n); draw(); say('Created ' + n, true) },
+  run() { run(); say('The mockup always shows this sample result') }, say(...m) { if (S.over && S.over !== 'drawer') { S.over = null; over() } say(m.join(':')) },
+  demo(w) { if (w === 'prod') { go('production', 'orders'); return draw() } go('shop', 'customers'); if (w === 'drawer') { S.row = 2; S.over = 'drawer' } if (w === 'review') { if (!changes().length) { S.ed['shop.customers'] = { 2: { city: 'Ikeja' }, 5: { wallet_balance: 9000 } } } S.over = 'review' } draw() },
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) { const [n, ...a] = b.dataset.a.split(':'); if (n === 'stay') return; e.stopPropagation(); A[n](...a); return } const td = e.target.closest('td[data-r]'); if (td) { $('#gw .sel')?.classList.remove('sel'); td.classList.add('sel'); S.sel = [td.dataset.r, td.dataset.c] } })
+function edit(td) {
+  const c = T().cols.find((x) => x.name === td.dataset.c); if (locked()) return say('Read-only. Unlock production to edit.'); if (c.pk) return say('The id is set by the database')
+  const r = td.dataset.r, cur = r[0] === 'n' ? S.ins[id()][+r.slice(1)][c.name] : S.ed[id()]?.[r]?.[c.name] ?? T().rows.find((x) => x.id == r)[c.name]
+  td.innerHTML = `<input class="ed" value="${cur == null ? '' : esc(cur)}" aria-label="Edit ${c.name}">`; const i = td.firstChild; i.focus(); i.select(); let done
+  const end = (ok) => { if (done) return; done = true; ok && !(i.value === '' && cur == null) ? stage(r, c.name, i.value) : draw() }
+  i.onblur = () => end(true); i.onkeydown = (e) => { e.stopPropagation(); if (e.key === 'Enter') end(true); if (e.key === 'Escape') end(false) }
+}
+document.addEventListener('dblclick', (e) => { const td = e.target.closest('td[data-r]'); if (td && !td.querySelector('input')) edit(td) })
+document.addEventListener('input', (e) => {
+  const t = e.target
+  if (t.id === 'q') { S.q = t.value; $('#gw').innerHTML = gridHTML(); $('#cnt').textContent = `Showing ${visible().length} of ${T().rows.length}` } else if (t.id === 'sql') paint(); else if (t.id === 'pq') palList(t.value); else if (t.id === 'tn') { draft.name = t.value; $('#dsql').innerHTML = hl(ddl(draft.name, draft.cols)) }
+  else if (t.dataset.d) { const [i, f] = t.dataset.d.split(':'); draft.cols[i][f] = t.type === 'checkbox' ? t.checked : t.value; $('#dsql').innerHTML = hl(ddl(draft.name, draft.cols)) }
+})
+document.addEventListener('change', (e) => { const t = e.target; if (t.dataset.pick) { S.picked[t.dataset.pick] = t.checked; draw() } if (t.dataset.row) { stage(S.row, t.dataset.row, t.value) } })
+document.addEventListener('scroll', (e) => { if (e.target.id === 'sql') $('#hl').scrollTop = e.target.scrollTop }, true)
+document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); return A.over('pal') } if (e.key === 'Escape' && S.over) return A.shut()
+  if (e.target.id === 'pq' && e.key === 'Enter') return $('#pl button')?.click()
+  if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); if (changes().length) A.over('review'); return }
+  if (e.target.matches('input,textarea,select,button') || S.over) return
+  const td = $('#gw .sel'); if (!td) return; const row = td.parentElement, i = [...row.children].indexOf(td), to = { ArrowLeft: row.children[i - 1], ArrowRight: row.children[i + 1], ArrowUp: row.previousElementSibling?.children[i], ArrowDown: row.nextElementSibling?.children[i] }[e.key]
+  if (e.key === 'Enter') { e.preventDefault(); edit(td) } else if (to?.dataset.r) { e.preventDefault(); td.classList.remove('sel'); to.classList.add('sel'); S.sel = [to.dataset.r, to.dataset.c]; to.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
+})
+document.documentElement.dataset.accent = 'cobalt'
+S.ed['shop.customers'] = { 2: { city: 'Ikeja' }, 5: { wallet_balance: 9000 } }
+kit(); draw()
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,55 @@
+// Package cmd defines dbman's CLI commands (Cobra). Commands stay thin:
+// the logic lives in internal/.
+package cmd
+
+import (
+	"os"
+	"strings"
+
+	"github.com/spf13/cobra"
+)
+
+var (
+	// Version is set at build time with -ldflags "-X .../cmd.Version=vX.Y.Z";
+	// see useModuleVersion for `go install` builds.
+	Version = "dev"
+
+	// Global flags
+	nonInteractive bool
+)
+
+var rootCmd = &cobra.Command{
+	Use:           "dbman",
+	Short:         "dbman - a local database manager with a web UI",
+	Version:       Version,
+	SilenceUsage:  true,
+	SilenceErrors: true, // Execute prints the error itself
+	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		if truthy(os.Getenv("CI")) {
+			nonInteractive = true
+		}
+	},
+}
+
+// Execute runs the root command
+func Execute() {
+	useModuleVersion()
+	rootCmd.Version = Version
+	if err := rootCmd.Execute(); err != nil {
+		printError(err)
+		os.Exit(1)
+	}
+}
+
+func init() {
+	rootCmd.PersistentFlags().BoolVar(&nonInteractive, "non-interactive", false, "never prompt (on automatically when CI=true)")
+	rootCmd.SetVersionTemplate("dbman {{.Version}}\n")
+}
+
+func truthy(s string) bool {
+	switch strings.ToLower(s) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
