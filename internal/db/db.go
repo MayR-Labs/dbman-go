@@ -244,3 +244,16 @@ func (d *DB) count(ctx context.Context, sc *Schema) {
 func (d *DB) Ping(ctx context.Context) error {
 	return d.reading(ctx, func(s session) error { _, err := one(ctx, s, "SELECT 1"); return err })
 }
+
+// Revision changes whenever the data may have: after every change made with
+// dbman and, for SQLite, any other program's
+func (d *DB) Revision(ctx context.Context) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.notice(ctx)
+	last := int64(0)
+	if d.o.Store != nil {
+		last = d.o.Store.Latest(d.id)
+	}
+	return fmt.Sprintf("%d.%d", last, d.external.UnixMilli())
+}

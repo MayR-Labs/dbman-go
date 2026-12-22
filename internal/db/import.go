@@ -600,8 +600,8 @@ func (d *DB) PlanImport(ctx context.Context, in Import, data *Data) (*ImportPlan
 }
 
 // Import adds a file's rows, all or none of them
-func (d *DB) Import(ctx context.Context, in Import, data *Data) (*Saved, error) {
-	return d.change(ctx, ChangeOptions{}, false, d.importer(in, data, nil))
+func (d *DB) Import(ctx context.Context, in Import, data *Data, o ChangeOptions) (*Saved, error) {
+	return d.change(ctx, o, false, d.importer(in, data, nil))
 }
 
 // Insert adds rows of values to one or more tables, for seeding. Tables are

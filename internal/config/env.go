@@ -260,3 +260,35 @@ func TypeOfURL(s string) string {
 	}
 	return ""
 }
+
+// RedactText returns a config file's text with every password in it hidden. If
+// one can't be found in the text (it may be written with escapes), nothing is
+// shown.
+func RedactText(data []byte, f *File) string {
+	s := string(data)
+	hide := func(secret, with string) bool {
+		if !strings.Contains(s, secret) {
+			return false
+		}
+		s = strings.ReplaceAll(s, secret, with)
+		return true
+	}
+	if f == nil {
+		return s
+	}
+	for _, c := range f.Connections {
+		if !c.HasPlainSecret() {
+			continue
+		}
+		ok := true
+		if c.URL != "" {
+			ok = hide(c.URL, RedactURL(c.URL))
+		} else {
+			ok = hide(c.Password, "••••")
+		}
+		if !ok {
+			return "(hidden, because it holds a password)"
+		}
+	}
+	return s
+}

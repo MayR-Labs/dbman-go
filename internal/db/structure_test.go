@@ -189,7 +189,7 @@ break', NULL, NULL, 0)`)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := d.Import(ctx, Import{Table: "e", Source: "e." + format}, data); err != nil {
+		if _, err := d.Import(ctx, Import{Table: "e", Source: "e." + format}, data, ChangeOptions{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := get(t, d, "SELECT * FROM e"); got != before {
@@ -227,7 +227,7 @@ func TestImportCSV(t *testing.T) {
 		if plan.Map["Name"] != "name" || plan.Map["E-mail"] != "email" || plan.Map["Extra"] != "" || len(plan.Problems) != 0 || plan.Rows != 2 {
 			t.Fatalf("got %+v", plan)
 		}
-		s, err := d.Import(ctx, Import{Table: "customers", Source: "people.csv"}, data)
+		s, err := d.Import(ctx, Import{Table: "customers", Source: "people.csv"}, data, ChangeOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -243,7 +243,7 @@ func TestImportCSV(t *testing.T) {
 		if err != nil || len(plan.Problems) != 2 {
 			t.Errorf("got %+v, %v", plan, err)
 		}
-		if _, err := d.Import(ctx, Import{Table: "customers"}, bad); err == nil {
+		if _, err := d.Import(ctx, Import{Table: "customers"}, bad, ChangeOptions{}); err == nil {
 			t.Error("imported a bad file")
 		}
 	}
@@ -255,7 +255,7 @@ func TestImportNewTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := d.Import(ctx, Import{Table: "people", Create: true}, data)
+	s, err := d.Import(ctx, Import{Table: "people", Create: true}, data, ChangeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestImportManyRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := d.Import(ctx, Import{Table: "big", Create: true}, data)
+	s, err := d.Import(ctx, Import{Table: "big", Create: true}, data, ChangeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -366,7 +366,7 @@ func TestWatchedAcrossRuns(t *testing.T) {
 
 func TestSnapshotsAndLimits(t *testing.T) {
 	d := open(t, shopSQL, func(o *Options) { o.Limits = config.Limits{Keep: 3, MaxBytes: 1 << 30, MaxTotal: 1 << 30} })
-	mine, err := d.Snapshot(ctx, "before the experiment", state.Manual)
+	mine, err := d.Snapshot(ctx, "before the experiment")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,15 +392,15 @@ func TestSnapshotsAndLimits(t *testing.T) {
 	if _, err := os.Stat(mine.File); !os.IsNotExist(err) {
 		t.Error("the copy is still there")
 	}
-	if _, err := d.Snapshot(ctx, "", state.Manual); err != nil {
+	if _, err := d.Snapshot(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	d.o.Limits.MaxTotal = d.o.Store.Kept() + 1
-	if _, err := d.Snapshot(ctx, "", state.Manual); err == nil || !strings.Contains(err.Error(), "delete one first") {
+	if _, err := d.Snapshot(ctx, ""); err == nil || !strings.Contains(err.Error(), "delete one first") {
 		t.Errorf("got %v", err)
 	}
 	d.o.Limits.MaxTotal = 1
-	if _, err := d.Snapshot(ctx, "", state.Manual); err == nil {
+	if _, err := d.Snapshot(ctx, ""); err == nil {
 		t.Error("a snapshot over the total limit was taken")
 	}
 }

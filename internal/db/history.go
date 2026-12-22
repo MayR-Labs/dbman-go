@@ -123,7 +123,24 @@ func (d *DB) History() ([]Item, error) {
 }
 
 // Snapshot copies the database now, until someone deletes the copy
-func (d *DB) Snapshot(ctx context.Context, note, kind string) (*state.Entry, error) {
+func (d *DB) Snapshot(ctx context.Context, note string) (*state.Entry, error) {
+	if note = strings.TrimSpace(note); note == "" {
+		note = "Snapshot you took"
+	}
+	return d.snapshot(ctx, note, state.Manual, d.branch())
+}
+
+// LeaveBranch keeps the database as a Git branch left it. Only the newest copy
+// of each branch is kept.
+func (d *DB) LeaveBranch(ctx context.Context, branch string) (*state.Entry, error) {
+	return d.snapshot(ctx, "As "+branch+" left it", state.Branch, branch)
+}
+
+// TooLarge reports whether the database is over the limit for copies dbman
+// makes by itself
+func (d *DB) TooLarge() bool { return d.lite == nil || d.lite.fileSize() > d.o.Limits.MaxBytes }
+
+func (d *DB) snapshot(ctx context.Context, note, kind, branch string) (*state.Entry, error) {
 	if d.o.Store == nil {
 		return nil, errNoHistory
 	}
@@ -135,14 +152,11 @@ func (d *DB) Snapshot(ctx context.Context, note, kind string) (*state.Entry, err
 	if n := d.lite.fileSize(); n > d.o.Limits.MaxTotal {
 		return nil, fmt.Errorf("this database is %s, more than the %s all snapshots together may use (snapshots.maxTotalMB)", size(n), size(d.o.Limits.MaxTotal))
 	}
-	if kept := d.o.Store.Kept(); kept > 0 && kept+d.lite.fileSize() > d.o.Limits.MaxTotal {
+	if kept := d.o.Store.Kept(); kind == state.Manual && kept > 0 && kept+d.lite.fileSize() > d.o.Limits.MaxTotal {
 		return nil, fmt.Errorf("the snapshots you took already use %s of the %s allowed: delete one first, or raise snapshots.maxTotalMB", size(kept), size(d.o.Limits.MaxTotal))
 	}
 	d.notice(ctx)
-	if note = strings.TrimSpace(note); note == "" {
-		note = "Snapshot you took"
-	}
-	e := &state.Entry{DB: d.id, What: note, Kind: kind, Branch: d.branch()}
+	e := &state.Entry{DB: d.id, What: note, Kind: kind, Branch: branch}
 	var err error
 	if e.File, e.Size, err = d.copyNow(ctx); err != nil {
 		return nil, d.fail(ctx, err)

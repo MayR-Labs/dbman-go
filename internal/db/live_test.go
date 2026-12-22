@@ -567,7 +567,7 @@ func liveImport(l *liveDB) {
 	if err != nil {
 		l.Fatal(err)
 	}
-	s, err := l.d.Import(ctx, Import{Table: "customers", Source: "a.json"}, data)
+	s, err := l.d.Import(ctx, Import{Table: "customers", Source: "a.json"}, data, ChangeOptions{})
 	if err != nil || s.Undo != UndoRows {
 		l.Fatalf("%+v, %v", s, err)
 	}
@@ -583,7 +583,7 @@ func liveImport(l *liveDB) {
 
 	csv := "Full Name,Phone,Age,Joined,Active\nAda,08005550001,30,2026-01-02,true\nTunde,08005550002,,2026-02-03,false\n"
 	data, _ = ReadData(strings.NewReader(csv), "")
-	if _, err := l.d.Import(ctx, Import{Table: "people", Create: true}, data); err != nil {
+	if _, err := l.d.Import(ctx, Import{Table: "people", Create: true}, data, ChangeOptions{}); err != nil {
 		l.Fatal(err)
 	}
 	l.expect("SELECT full_name, phone, age FROM people ORDER BY id", `[["Ada","08005550001",30],["Tunde","08005550002",null]]`)
@@ -602,7 +602,7 @@ func liveImport(l *liveDB) {
 	bad, _ := ReadData(strings.NewReader("id,name\n1,a\n1,b\n"), "")
 	in := Import{Table: "bad", Create: true}
 	bad.Rows = append(bad.Rows, []json.RawMessage{raw("9"), raw(strings.Repeat("x", 300))})
-	if _, err := l.d.Import(ctx, in, bad); err != nil {
+	if _, err := l.d.Import(ctx, in, bad, ChangeOptions{}); err != nil {
 		sc, _ := l.d.Schema(ctx, false)
 		if sc.Table("bad") != nil {
 			l.Error("a failed import left its table")

@@ -260,6 +260,13 @@ func (s *Store) Head(db string) int64 {
 	return n
 }
 
+// Latest is the newest entry of a database, whatever its kind
+func (s *Store) Latest(db string) int64 {
+	var n int64
+	_ = s.db.QueryRow("SELECT coalesce(max(id), 0) FROM entries WHERE db = ?", db).Scan(&n)
+	return n
+}
+
 // LastBranch returns the Git branch a database was last used on
 func (s *Store) LastBranch(db string) string {
 	var b string
