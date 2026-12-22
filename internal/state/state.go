@@ -86,7 +86,8 @@ func FileURI(path string, q url.Values) string {
 
 const schema = `
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS heads (db TEXT PRIMARY KEY, label TEXT NOT NULL, head INTEGER NOT NULL DEFAULT 0, branch TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS heads (db TEXT PRIMARY KEY, label TEXT NOT NULL, head INTEGER NOT NULL DEFAULT 0, branch TEXT NOT NULL DEFAULT '',
+  stamp TEXT NOT NULL DEFAULT '', quiet INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS entries (
   id INTEGER PRIMARY KEY AUTOINCREMENT, db TEXT NOT NULL, at INTEGER NOT NULL, what TEXT NOT NULL, kind TEXT NOT NULL,
   parent INTEGER NOT NULL DEFAULT 0, sql TEXT NOT NULL DEFAULT '[]', down TEXT NOT NULL DEFAULT '[]', structure INTEGER NOT NULL DEFAULT 0,
@@ -272,6 +273,23 @@ func (s *Store) SetBranch(db, label, branch string) error {
 	return err
 }
 
+// SetWatched records what a file looked like when dbman closed it, and since
+// when no other program had written to it
+func (s *Store) SetWatched(db, stamp string, quiet time.Time) error {
+	_, err := s.db.Exec("UPDATE heads SET stamp = ?, quiet = ? WHERE db = ?", stamp, quiet.UnixMilli(), db)
+	return err
+}
+
+// Watched returns that moment when the file still looks the same
+func (s *Store) Watched(db, stamp string) (time.Time, bool) {
+	var have string
+	var quiet int64
+	if err := s.db.QueryRow("SELECT stamp, quiet FROM heads WHERE db = ?", db).Scan(&have, &quiet); err != nil || have == "" || have != stamp {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(quiet), true
+}
+
 // Entries lists a database's history, newest first, without the row logs
 func (s *Store) Entries(db string) ([]*Entry, error) {
 	rows, err := s.db.Query("SELECT "+strings.Replace(cols, " log,", " CASE WHEN log IS NULL OR length(log) = 0 THEN NULL ELSE X'7b7d' END,", 1)+
@@ -338,6 +356,14 @@ func (s *Store) removeCopy(file string) error {
 func (s *Store) Total() int64 {
 	var n int64
 	_ = s.db.QueryRow("SELECT coalesce(sum(size), 0) FROM entries WHERE file <> ''").Scan(&n)
+	return n
+}
+
+// Kept is the size of the snapshots people took themselves, which nothing
+// deletes for them
+func (s *Store) Kept() int64 {
+	var n int64
+	_ = s.db.QueryRow("SELECT coalesce(sum(size), 0) FROM entries WHERE kind = 'manual'").Scan(&n)
 	return n
 }
 
