@@ -229,6 +229,14 @@ func TestFollowBranch(t *testing.T) {
 	if got := count(t, w, "shop"); got != "[[3]]" {
 		t.Errorf("feature's data: %s", got)
 	}
+	head("same")
+	if s = w.CheckBranch(ctx); len(s) != 1 || s[0].Same {
+		t.Errorf("a new branch: %+v", s)
+	}
+	head("feature")
+	if s = w.CheckBranch(ctx); len(s) != 1 || !s[0].Same {
+		t.Errorf("nothing changed between them: %+v", s)
+	}
 
 	off := project(t, "version: 1\nconnections:\n  - name: shop\n    type: sqlite\n    path: ./shop.sqlite\n")
 	write(t, filepath.Join(off.Dir, ".git", "HEAD"), "ref: refs/heads/x\n")

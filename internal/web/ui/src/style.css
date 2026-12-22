@@ -2,10 +2,10 @@
 :root {
   color-scheme: light dark;
   --bg: light-dark(#f4f6f8, #0c0f13); --panel: light-dark(#fff, #12161c); --raised: light-dark(#f8fafb, #181d25); --sunken: light-dark(#edf0f3, #0f1318);
-  --text: light-dark(#141a21, #e6eaf0); --muted: light-dark(#5a6673, #97a2b0); --faint: light-dark(#6b7786, #808b9a);
+  --text: light-dark(#141a21, #e6eaf0); --muted: light-dark(#5a6673, #97a2b0); --faint: light-dark(#606b79, #808b9a);
   --line: light-dark(#e1e6eb, #212833); --line2: light-dark(#cbd3dc, #313a47);
-  --ok: light-dark(#11704f, #4fd1a5); --warn: light-dark(#8f5200, #f2b84b); --danger: light-dark(#c4263d, #ff7d8c);
-  --okbg: light-dark(#e2f5ee, #11302a); --warnbg: light-dark(#fdf1da, #33270f); --dangerbg: light-dark(#fde8eb, #3a171d);
+  --ok: light-dark(#1b7338, #6cd68a); --warn: light-dark(#8f5200, #f2b84b); --danger: light-dark(#c4263d, #ff7d8c);
+  --okbg: light-dark(#e3f5e7, #13301d); --warnbg: light-dark(#fdf1da, #33270f); --dangerbg: light-dark(#fde8eb, #3a171d);
   --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --side: 252px; --r: 8px;
@@ -14,9 +14,9 @@
    away from green, amber and red, which mean saved, changed and danger. */
 [data-accent=cobalt] { --ac: light-dark(#2b5ce6, #5b86ff); --ink: light-dark(#2350cc, #8eabff); --on: light-dark(#fff, #08112b); --soft: light-dark(#e8eefd, #18233f); --acl: light-dark(#a9befa, #34508f) }
 [data-accent=sky] { --ac: light-dark(#0b73b0, #45b1ee); --ink: light-dark(#0a6298, #7cc9f5); --on: light-dark(#fff, #041c2b); --soft: light-dark(#e1f1fb, #10293a); --acl: light-dark(#93cbeb, #235a7b) }
-[data-accent=teal] { --ac: light-dark(#0b7c86, #35c2cc); --ink: light-dark(#0a6a73, #69d7df); --on: light-dark(#fff, #04201f); --soft: light-dark(#e0f3f4, #10292d); --acl: light-dark(#8fd0d5, #245e65) }
+[data-accent=teal] { --ac: light-dark(#08778c, #35c2d0); --ink: light-dark(#076577, #69d7e2); --on: light-dark(#fff, #041f22); --soft: light-dark(#e0f3f4, #10292d); --acl: light-dark(#8fd0d5, #245e65) }
 [data-accent=violet] { --ac: light-dark(#6a3fd8, #9d7bff); --ink: light-dark(#5b33c2, #bba4ff); --on: light-dark(#fff, #170a35); --soft: light-dark(#efeafd, #251c42); --acl: light-dark(#c3b0f4, #55439a) }
-[data-accent=plum] { --ac: light-dark(#9a2f7f, #e07cc6); --ink: light-dark(#86266d, #eda0d8); --on: light-dark(#fff, #2b0722); --soft: light-dark(#f8e7f3, #33182c); --acl: light-dark(#dba5cc, #733b63) }
+[data-accent=plum] { --ac: light-dark(#96308a, #da7fd8); --ink: light-dark(#822777, #e9a3e6); --on: light-dark(#fff, #2b0722); --soft: light-dark(#f8e7f3, #33182c); --acl: light-dark(#dba5cc, #733b63) }
 [data-accent=slate] { --ac: light-dark(#3a4655, #aab7c6); --ink: light-dark(#2f3a47, #c3cedb); --on: light-dark(#fff, #10161d); --soft: light-dark(#e5e9ee, #252d38); --acl: light-dark(#a9b4c1, #4b586a) }
 :root[data-theme=light] { color-scheme: light } :root[data-theme=dark] { color-scheme: dark }
 
@@ -38,7 +38,7 @@ aside { background: var(--panel); border-right: 1px solid var(--line); display: 
 .brand { display: flex; align-items: center; gap: 10px; padding: 18px 20px 14px; font-weight: 700; font-size: 17px; letter-spacing: -.02em; line-height: 1.1 }
 .brand small { display: block; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--faint); margin-top: 2px }
 .logo { width: 34px; height: 34px; border-radius: 9px; background: var(--ac); color: var(--on); display: grid; place-items: center; flex: none }
-.logo svg { width: 24px; height: 24px }
+.mark { width: 100%; height: 100%; fill: currentColor; stroke: currentColor; stroke-linejoin: round } .mark .arc { fill: none; stroke-width: 3.4; stroke-linecap: round }
 .dbpick { margin: 0 12px 8px; display: flex; align-items: center; gap: 10px; padding: 9px 11px; background: var(--raised); border: 1px solid var(--line2); border-radius: var(--r); cursor: pointer; text-align: left }
 .dbpick:hover { border-color: var(--faint) } .dbpick div { flex: 1; line-height: 1.25 } .dbpick strong { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis } .dbpick small { color: var(--muted); font-size: 12px } .dbpick.wide { margin: 0; width: 100% }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c, var(--ok)); flex: none; display: inline-block } .dot.off { background: var(--danger) }
@@ -89,7 +89,7 @@ main { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-hei
 .seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--sunken); border: 1px solid var(--line); border-radius: 9px; width: fit-content } .seg button { border: 0; background: none; height: 28px; padding: 0 13px; border-radius: 6px; color: var(--muted); font-weight: 500; font-size: 13.5px; cursor: pointer; white-space: nowrap } .seg .on { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line2) }
 .in { height: 36px; padding: 0 12px; border: 1px solid var(--line2); border-radius: var(--r); background: var(--panel); width: 100% } .in:focus { outline: 0; border-color: var(--ac); box-shadow: 0 0 0 3px var(--soft) } .in::placeholder { color: var(--faint) } .in:disabled { background: var(--sunken); color: var(--muted) } select.in { padding-right: 6px } .in.slim { height: 30px; padding: 0 8px; font-size: 13px }
 textarea.in { height: auto; padding: 8px 12px; resize: vertical; line-height: 1.55 } textarea.big { min-height: min(46vh, 380px) }
-.find { position: relative; flex: 0 1 260px } .find svg { position: absolute; left: 11px; top: 10px; color: var(--faint) } .find .in { padding-left: 36px }
+.find { position: relative; flex: 1 1 150px; max-width: 260px } .find svg { position: absolute; left: 11px; top: 10px; color: var(--faint) } .find .in { padding-left: 36px }
 .sync { display: flex; align-items: center; gap: 9px; cursor: pointer; border: 0; background: none; font-weight: 500; font-size: 13.5px; padding: 0; color: var(--text); display: inline-flex } .sync:disabled { opacity: .55; cursor: default }
 .sync s { width: 36px; height: 21px; border-radius: 99px; background: light-dark(#a9b4c0, #4a5666); position: relative; flex: none } .sync s::after { content: ""; position: absolute; width: 17px; height: 17px; border-radius: 50%; background: #fff; top: 2px; left: 2px; transition: left .15s; box-shadow: 0 1px 2px #0005 }
 .sync.on s { background: var(--ac) } .sync.on s::after { left: 17px }
@@ -161,10 +161,11 @@ pre.code, .code.wait { font: 13px/1.65 var(--mono); padding: 14px 18px; overflow
 
 @media (max-width: 1100px) { .sqlp { grid-template-columns: minmax(0, 1fr) } .sqlp > section { display: none; position: absolute; right: 0; top: 0; bottom: 0; width: 280px; z-index: 10; box-shadow: -20px 0 50px #0003 } .sqlp > section.open { display: block } .narrow { display: inline-flex } .sqlp .narrow { order: 9 } }
 @media (max-width: 860px) {
+  .prefs tr { display: flex; flex-wrap: wrap; align-items: center; border-bottom: 1px solid var(--line) } .prefs tr:last-child { border: 0 } .list.prefs tbody tr td { border: 0; flex: 0 1 auto } .list.prefs tbody tr td:first-child { flex: 1 1 210px } .prefs .end { margin-left: auto }
   .app { grid-template-columns: minmax(0, 1fr) } aside { position: fixed; inset: 0 auto 0 0; width: 280px; z-index: 48; transform: translateX(-102%); transition: transform .18s; visibility: hidden } aside.open { transform: none; box-shadow: 0 0 60px #0008; visibility: visible } .shade { position: fixed; inset: 0; background: #060a1080; z-index: 47 }
   .tabs { scroll-padding: 0 14px 0 48px } #burger { display: grid; place-items: center; position: sticky; left: -14px; z-index: 2; width: 40px; margin-left: -14px; height: 35px; margin-bottom: 0; border: 0; background: var(--sunken); padding: 0; flex: none; cursor: pointer }
   .full > .head, .full > .tools, .status, #bar, .guard, .sqlp .head, .diagram .head { padding-inline: 16px } .sqlp .status { padding-inline: 16px } .pad { padding: 18px 16px 96px } .head h1 { font-size: 22px }
-  .snap { grid-template-columns: minmax(0, 1fr) auto } .snap > :first-child { grid-column: 1 / -1 } .colrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px 30px } .colrow > label { order: 9 } .colmore, .two { grid-template-columns: minmax(0, 1fr) } .hidem { display: none } .find { flex: 1 1 160px } .list th, .list td { padding-inline: 14px } .bar { grid-template-columns: minmax(60px, 110px) minmax(0, 1fr) auto }
+  .snap { grid-template-columns: minmax(0, 1fr) auto } .snap > :first-child { grid-column: 1 / -1 } .colrow { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 30px 30px } .colrow > label { order: 9 } .colmore, .two { grid-template-columns: minmax(0, 1fr) } .hidem { display: none } .find { flex: 1 1 160px; max-width: none } .list th, .list td { padding-inline: 14px } .bar { grid-template-columns: minmax(60px, 110px) minmax(0, 1fr) auto }
 }
 @media (max-height: 640px) { .foot .serve { display: none } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/MayR-Labs/dbman-go/internal/db"
 	"github.com/MayR-Labs/dbman-go/internal/state"
 	"github.com/MayR-Labs/dbman-go/internal/workspace"
 )
@@ -541,4 +543,74 @@ func TestAddAndUpload(t *testing.T) {
 	c.ok("GET", "/api/db/temp/schema", nil, nil)
 	c.ok("DELETE", "/api/db/temp", nil, nil)
 	c.refused("DELETE", "/api/db/copy", nil, 422, "failed")
+}
+
+// A Git branch change is told until it is answered, one database at a time
+func TestBranchNotices(t *testing.T) {
+	c := start(t)
+	dir := c.s.ws.Dir
+	head := func(b string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/"+b+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type notice struct {
+		DB    string
+		Entry int64
+	}
+	pulse := func() []notice {
+		t.Helper()
+		var p struct{ Switched []notice }
+		c.ok("GET", "/api/pulse", nil, &p)
+		return p.Switched
+	}
+	insert := func(name, sql string) {
+		t.Helper()
+		if name == "live" {
+			c.ok("POST", "/api/db/live/unlock", map[string]any{"name": "live"}, nil)
+		}
+		d, err := c.s.ws.DB(context.Background(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Script(context.Background(), sql, 1, db.ChangeOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dbman.yaml"), []byte(strings.Replace(yaml, "version: 1\n", "version: 1\nsnapshots:\n  followBranch: true\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insert("live", "CREATE TABLE b (n); INSERT INTO b VALUES (1)")
+	head("main")
+	if got := pulse(); len(got) != 0 {
+		t.Errorf("the first look: %+v", got)
+	}
+	head("feature")
+	if got := pulse(); len(got) != 2 || got[0].Entry != 0 {
+		t.Fatalf("got %+v", got)
+	}
+	c.ok("DELETE", "/api/switched?db=shop", nil, nil)
+	if got := pulse(); len(got) != 1 || got[0].DB != "live" {
+		t.Errorf("one was answered: %+v", got)
+	}
+	insert("shop", "INSERT INTO a VALUES (3, 'three')") // live stays the same
+	head("main")
+	got := pulse()
+	if len(got) != 1 || got[0].DB != "shop" || got[0].Entry == 0 {
+		t.Fatalf("got %+v", got)
+	}
+	if n := len(c.rows("shop")); n != 3 {
+		t.Errorf("the data changed by itself: %d rows", n)
+	}
+	c.ok("POST", fmt.Sprintf("/api/db/shop/history/%d/back", got[0].Entry), map[string]any{}, nil)
+	if n := len(c.rows("shop")); n != 2 {
+		t.Errorf("main had 2 rows, not %d", n)
+	}
+	if got := pulse(); len(got) != 0 {
+		t.Errorf("still told after using it: %+v", got)
+	}
 }

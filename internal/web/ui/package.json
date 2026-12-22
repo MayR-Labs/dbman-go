@@ -6,7 +6,7 @@
   "description": "The dbman web UI. Built into ../dist and embedded in the Go binary; run `go generate ./internal/web` after changing it.",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "node contrast.mjs && vite build"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

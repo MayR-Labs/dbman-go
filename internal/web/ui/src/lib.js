@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import htm from 'htm'
 
 export const html = htm.bind(h)
+// and lists names: a, b and c
+export const and = (names) => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1])
 export const cx = (...names) => names.filter(Boolean).join(' ')
 export const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 export const plural = (n, one, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
@@ -81,7 +83,9 @@ const P = {
 }
 export const Icon = ({ name }) => html`<svg class=${"i i-" + name} viewBox="0 0 24 24" aria-hidden="true"><path d=${P[name]} /></svg>`
 
-export const Mark = () => html`<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M8 8c0-2 3.600-3.500 8-3.500S24 6 24 8v16c0 2-3.600 3.500-8 3.500S8 26 8 24z" fill="currentColor" /></svg>`
+// Mark is the logo: a database whose top layer turns back into an undo arrow.
+// It takes the accent colour.
+export const Mark = () => html`<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M12.4 3.9L6.3 10.3 14.7 12.7z" /><path d="M6.8 15.1C7.9 17.1 11.4 18.4 16 18.4S24.1 17.1 25.2 15.1V17.3C25.2 19.6 21.1 21.2 16 21.2S6.8 19.6 6.8 17.3zM6.8 21.1C7.9 23.1 11.4 24.4 16 24.4S24.1 23.1 25.2 21.1V23.3C25.2 25.6 21.1 27.2 16 27.2S6.8 25.6 6.8 23.3z" /><path class="arc" d="M23.9 11.9C23.9 9.1 20.3 7.4 16 7.4 14 7.4 12.4 7.7 11 8.2" /></svg>`
 
 // ---------- SQL ----------
 

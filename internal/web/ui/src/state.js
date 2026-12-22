@@ -525,6 +525,7 @@ export const undo = act(async ({ db, id }, force) => {
   try {
     const saved = await post(dbPath(db, `history/${id}/back`), { force: !!force })
     S.over = null
+    S.info.switched = (S.info.switched || []).filter((x) => x.db !== db)
     done(db, saved, force === undefined ? 'Undone' : saved.what)
     await refresh(db)
   } catch (e) {

@@ -1,6 +1,6 @@
 // What surrounds every screen: the sidebar, tabs, banners and the palette
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { html, cx, Icon, Mark, plural, clock, mod } from './lib.js'
+import { html, cx, and, Icon, Mark, plural, clock, mod } from './lib.js'
 import { linkTo } from './api.js'
 import { S, draw, open, menu, act, go, routes, dbOf, colorOf, productOf, locked, auto, set, say, schemaOf, changesIn, countChanges, openTable, openSql, showSql, openDb, openWindow, showTab, closeTab, goBack, loadDbs, loadSchema, guard } from './state.js'
 import { post, api, dbPath } from './api.js'
@@ -97,12 +97,25 @@ export function Banners() {
     ${S.info.configError && html`<div class="guard plain" role="alert"><${Icon} name="alert" />${S.info.config || 'dbman.yaml'} has a problem<span>${S.info.configError}. The last version that worked is in use.</span></div>`}
     ${here && d.production && !d.readOnly && html`<div class="guard"><${Icon} name="lock" />Production database<span>${why ? 'Read-only until you unlock it.' : `Unlocked until ${clock(d.unlocked)}. Every change needs a review.`}</span><button type="button" onClick=${() => (why ? open('unlock', { db: d.name }) : lockAgain(d.name))}>${why ? 'Unlock editing' : 'Lock again'}</button></div>`}
     ${here && d.readOnly && html`<div class=${cx('guard', !d.production && 'calm')}><${Icon} name="lock" />${d.production ? 'Production database' : 'Read-only database'}<span>${S.info.config || 'dbman.yaml'} sets readOnly for ${d.name}, so nothing can be changed here.</span></div>`}
-    ${(S.info.switched || []).map((s) => html`<${Switched} key=${s.db} s=${s} />`)}
+    <${Switched} />
   </div>`
 }
 
-const Switched = ({ s }) => html`<div class="guard calm"><${Icon} name="branch" />Git branch: ${s.to}<span>${s.kept ? `${s.db} was copied as ${s.from} left it.` : s.note}${s.entry ? ` ${s.to} had its own data, from ${clock(s.at)}.` : ` There is no copy from ${s.to} yet, so ${s.db} stays as it is.`}</span>
-  ${s.entry ? html`<button type="button" onClick=${() => goBack(s.db, s.entry)}>Use ${s.to}’s data</button>` : null}<button type="button" class="quiet" onClick=${act(async () => { await api('/switched', { method: 'DELETE' }); S.info.switched = []; draw() })}>${s.entry ? 'Keep this data' : 'OK'}</button></div>`
+// Switched tells of a Git branch change: one line for the databases that stay
+// as they are, and one for each that had other data on this branch
+function Switched() {
+  const all = S.info.switched || [], quiet = all.filter((s) => !s.entry), kept = quiet.filter((s) => s.kept)
+  const ok = act(async (...list) => {
+    const names = list.map((s) => s.db) // a poll may have replaced the objects by the time this is answered
+    await api('/switched?' + new URLSearchParams(names.map((n) => ['db', n])), { method: 'DELETE' })
+    S.info.switched = S.info.switched.filter((s) => !names.includes(s.db))
+    draw()
+  })
+  return html`${quiet.length > 0 && html`<div class="guard calm" key="quiet"><${Icon} name="branch" />Git branch: ${quiet[0].to}<span>${kept.length ? `${and(kept.map((s) => s.db))} ${kept.length > 1 ? 'were' : 'was'} copied as ${kept[0].from} left ${kept.length > 1 ? 'them' : 'it'}. ` : ''}${quiet.filter((s) => s.note).map((s) => s.note + '. ')}There is no copy from ${quiet[0].to} yet, so nothing was changed.</span>
+    <button type="button" class="quiet" onClick=${() => ok(...quiet)}>OK</button></div>`}
+  ${all.filter((s) => s.entry).map((s) => html`<div class="guard calm" key=${s.db}><${Icon} name="branch" />Git branch: ${s.to}<span>${s.kept ? `${s.db} was copied as ${s.from} left it. ` : s.note + '. '}${s.to} had its own data, from ${clock(s.at)}.</span>
+    <button type="button" onClick=${() => goBack(s.db, s.entry)}>Use ${s.to}’s data</button><button type="button" class="quiet" onClick=${() => ok(s)}>Keep this data</button></div>`)}`
+}
 
 // ---------- dialogs that belong to the shell ----------
 

@@ -187,7 +187,11 @@ func (s *Server) routes() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		return d.Back(r.Context(), id, in.Force)
+		saved, err := d.Back(r.Context(), id, in.Force)
+		if err == nil { // the branch's data was used, or this notice no longer fits
+			s.forgetSwitched(r.PathValue("db"))
+		}
+		return saved, err
 	})
 	on("POST download", s.makeTicket)
 	change("POST import/file", s.importFile)
@@ -311,7 +315,9 @@ func (s *Server) pulse(r *http.Request) (any, error) {
 	s.mu.Lock()
 	for _, x := range found {
 		s.switched = slices.DeleteFunc(s.switched, func(o workspace.Switched) bool { return o.DB == x.DB })
-		s.switched = append(s.switched, x)
+		if !x.Same {
+			s.switched = append(s.switched, x)
+		}
 	}
 	switched := slices.Clone(s.switched)
 	s.mu.Unlock()
@@ -326,11 +332,16 @@ func (s *Server) pulse(r *http.Request) (any, error) {
 	return out, nil
 }
 
-func (s *Server) dismissSwitched(*http.Request) (any, error) {
-	s.mu.Lock()
-	s.switched = nil
-	s.mu.Unlock()
+// dismissSwitched forgets the notices about the databases in ?db=
+func (s *Server) dismissSwitched(r *http.Request) (any, error) {
+	s.forgetSwitched(r.URL.Query()["db"]...)
 	return nil, nil
+}
+
+func (s *Server) forgetSwitched(names ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.switched = slices.DeleteFunc(s.switched, func(o workspace.Switched) bool { return slices.Contains(names, o.DB) })
 }
 
 func (s *Server) settings(*http.Request) (any, error) {

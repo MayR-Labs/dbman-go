@@ -1,8 +1,12 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"time"
 
 	"github.com/MayR-Labs/dbman-go/internal/config"
@@ -20,6 +24,7 @@ type Switched struct {
 	At    time.Time `json:"at,omitzero"`     // when that copy was made
 	Kept  bool      `json:"kept"`            // From's data was copied
 	Note  string    `json:"note,omitempty"`  // why it wasn't
+	Same  bool      `json:"-"`               // both branches have the same data, so there is nothing to say
 }
 
 // Branch is the project's Git branch, or ""
@@ -62,15 +67,17 @@ func (w *Workspace) CheckBranch(ctx context.Context) []Switched {
 			continue // the first time: nothing to compare with
 		}
 		s := Switched{DB: name, From: from, To: to}
+		var left *state.Entry
 		if d.TooLarge() {
 			s.Note = fmt.Sprintf("%s is too large to copy by itself (snapshots.maxSizeMB), so its data on %s wasn't kept", name, from)
-		} else if _, err := d.LeaveBranch(ctx, from); err != nil {
+		} else if left, err = d.LeaveBranch(ctx, from); err != nil {
 			s.Note = err.Error()
 		} else {
 			s.Kept = true
 		}
 		if e := branchCopy(d, to); e != nil {
 			s.Entry, s.At = e.ID, e.At
+			s.Same = left != nil && sameFile(left.File, e.File)
 		}
 		out = append(out, s)
 	}
@@ -88,4 +95,29 @@ func branchCopy(d *db.DB, branch string) *db.Item {
 		}
 	}
 	return nil
+}
+
+// sameFile reports whether two copies hold exactly the same
+func sameFile(a, b string) bool {
+	x, err := os.Open(a)
+	if err != nil {
+		return false
+	}
+	defer x.Close()
+	y, err := os.Open(b)
+	if err != nil {
+		return false
+	}
+	defer y.Close()
+	p, q := make([]byte, 64<<10), make([]byte, 64<<10)
+	for {
+		n, err1 := io.ReadFull(x, p)
+		m, err2 := io.ReadFull(y, q)
+		if n != m || !bytes.Equal(p[:n], q[:m]) {
+			return false
+		}
+		if err1 != nil || err2 != nil {
+			return errors.Is(err1, io.EOF) || errors.Is(err1, io.ErrUnexpectedEOF)
+		}
+	}
 }
