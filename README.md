@@ -19,7 +19,7 @@ dbman                  # …and open them all
 ## ✨ Why dbman?
 
 - **🔍 You see the SQL first.** Edits wait until you press *Review and save*, which shows the exact statements. They run in one transaction, all or nothing. If you prefer, auto-sync saves each edit at once.
-- **↩️ Undo.** dbman copies a SQLite database before every change, so anything can be taken back. On a server it records the rows it changes and can put those back. When undo won't work, it tells you before you save, not after.
+- **↩️ Undo.** dbman copies a SQLite database (up to 256 MB, or the size you set) before every change, so anything can be taken back. On a server it records the rows it changes and can put those back. When undo won't work, it tells you before you save, not after.
 - **🤝 It never overwrites someone else's change.** If a value changed since you loaded it, the save stops and shows you.
 - **📄 One file for the team.** `dbman.yaml` lists the project's databases and is committed; passwords stay in `.env`. Saved queries live in the repo too.
 - **🛑 Production is locked.** Mark a database as production and it stays read-only, under a red bar, until you type its name.
