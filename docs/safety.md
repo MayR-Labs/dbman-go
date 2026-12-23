@@ -24,7 +24,7 @@ With **auto-sync** on, each edit goes through steps 2 to 5 at once, without a re
 
 **PostgreSQL and MySQL.** dbman records the old values of the rows it changes, including rows that a foreign key's cascade changes or deletes, in the same transaction. Undo writes those values back, and refuses if a row has changed since. A structure change on a server can lose data that nothing recorded, so there is no undo for it. MySQL also commits each structure change at once, so a script that fails halfway keeps what already ran. dbman warns about that too.
 
-A few changes to rows on a server can't be undone either: more than 5,000 rows at once, linked rows in a table without a primary key, rows that point to each other in a circle, or a trigger that moves or removes the rows. Triggers can also change other tables, and undo doesn't reach those. Whenever undo won't work, or won't bring everything back, the review says so before you save, with the reason.
+A few changes to rows on a server can't be undone either: more than 5,000 rows at once, linked rows in a table without a primary key, rows that point to each other in a circle, rows that one delete reaches through two links that share a column, linked rows that spell the key in another way (`abc` for `ABC`, where the database takes them for equal), or a trigger that moves or removes the rows. Triggers can also change other tables, and undo doesn't reach those. Whenever undo won't work, or won't bring everything back, the review says so before you save, with the reason.
 
 MySQL shows a `TIMESTAMP` in the server's time zone. If that zone has summer time, a value from the hour that repeats when the clocks go back can return one hour off. Servers set to UTC don't have this.
 

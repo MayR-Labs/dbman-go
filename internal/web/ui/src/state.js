@@ -420,6 +420,7 @@ export function stage(t, row, column, value) {
     return draw()
   }
   const p = pend(t.db, t.table), k = keyOf(row.key)
+  if (p.up[k]?.sent?.key) return say('This row is being saved') // under a new key
   const c = (p.up[k] ||= { key: row.key, was: wasOf(t.data.columns, row), set: {} })
   if (typeof value === 'string') value = typed(value, c.was[column])
   // while a value is on its way to the database, going back to the old one is a change too
@@ -435,7 +436,7 @@ const tidy = (p, k) => { const c = p.up[k]; if (c && !c.del && !Object.keys(c.se
 export function removeRows(t, rows) {
   const p = pend(t.db, t.table)
   for (const r of rows) {
-    if (r.sent) say('This row is being saved')
+    if (r.sent || (!r.isNew && p.up[keyOf(r.key)]?.sent?.key)) say('This row is being saved')
     else if (r.isNew) p.ins = p.ins.filter((x) => x !== r)
     else (p.up[keyOf(r.key)] ||= { key: r.key, was: wasOf(t.data.columns, r), set: {} }).del = true
   }
@@ -479,7 +480,8 @@ async function send(db, { news = true, expect } = {}) {
   if (!list.length) return
   const body = JSON.parse(JSON.stringify(list)), ups = [], ins = []
   for (const [table, p] of Object.entries(S.pending[db])) {
-    for (const [k, c] of Object.entries(p.up)) { c.sent = { del: c.del, set: { ...c.set } }; ups.push([table, p, k, c]) }
+    const keys = (tableOf(db, table)?.columns || []).filter((c) => c.pk || c.unique).map((c) => c.name)
+    for (const [k, c] of Object.entries(p.up)) { c.sent = { del: c.del, set: { ...c.set }, key: keys.some((n) => n in c.set) }; ups.push([table, p, k, c]) }
     if (news) for (const r of p.ins) { r.sent = true; ins.push([p, r]) }
   }
   let saved
@@ -504,17 +506,38 @@ async function send(db, { news = true, expect } = {}) {
     Object.assign(c.was, sent.set)
     for (const [n, v] of Object.entries(sent.set)) if (n in c.set && same(c.set[n], v)) delete c.set[n]
     if (p.up[k] === c) tidy(p, k)
-    if (p.up[k] === c) (more[table] ||= []).push(c)
+    // a change made meanwhile, and a row someone is typing in, go on from here
+    for (const x of [...(p.up[k] === c ? [c] : []), ...typing(db, table, k)]) (more[table] ||= []).push(x)
   }
   // edited again while it was saved: the database may have stored something
   // else than what was sent, such as 1.50 for 1.5 or a new updated_at
-  for (const [table, list] of Object.entries(more)) await renew(db, table, list).catch(() => {})
+  for (const [table, list] of Object.entries(more)) await renew(db, table, list, true).catch(() => {})
   done(db, saved)
   await refresh(db)
 }
 
+// typing lists the rows someone is typing in, as they were when that began,
+// in the shape of a change
+function typing(db, table, k) {
+  const out = []
+  const add = (t, x, i) => {
+    if (!x?.from || x.from.isNew || t.db !== db || t.table !== table || keyOf(x.from.key) !== k) return
+    const { columns } = t.data
+    out.push({
+      key: x.from.key,
+      set: { [columns[i]]: undefined },
+      get was() { return wasOf(columns, x.from) },
+      set was(v) { x.from = { ...x.from, cells: columns.map((c) => v[c]) } },
+    })
+  }
+  for (const t of S.tabs) if (t.kind === 'table') add(t, t.edit, t.edit?.i)
+  if (S.drawer) add(S.drawer.t, S.drawer, S.drawer.i)
+  return out
+}
+
 // settle puts what was saved in the rows on the page, until they load again
 function settle(db, table, k, { del, set }) {
+  if (!del) for (const x of typing(db, table, k)) x.was = { ...x.was, ...set }
   for (const { kind, db: d, table: n, data } of S.tabs) {
     const i = kind === 'table' && d === db && n === table && data ? data.rows.findIndex((r) => keyOf(r.key) === k) : -1
     if (i < 0) continue
@@ -523,15 +546,20 @@ function settle(db, table, k, { del, set }) {
   }
 }
 
+// alike reports whether two values are the same number, such as 1.5 and 1.50
+const alike = (a, b) => [a, b].every((x) => /^-?\d{1,15}(\.\d+)?$/.test(x)) && +a === +b
+
 // renew reads what the changed rows hold now, and returns the changes whose
-// row is gone
-async function renew(db, table, list) {
+// row is gone. With careful, a column that is about to be written keeps the
+// value it should have, so that saving notices when someone else was quicker.
+async function renew(db, table, list, careful) {
   const { columns, rows } = await post(dbPath(db, 'current'), { table, keys: list.map((c) => c.key) })
   const now = new Map(rows.map((r) => [keyOf(r.key), wasOf(columns, r)]))
   const p = pend(db, table), gone = []
   for (const c of list) {
     const k = keyOf(c.key), was = now.get(k)
     if (!was) { gone.push(c); continue }
+    if (careful) for (const n of Object.keys(c.set)) if (!alike(was[n], c.was[n])) was[n] = c.was[n]
     c.was = was
     for (const n of Object.keys(c.set)) if (same(c.set[n], was[n])) delete c.set[n]
     if (p.up[k] === c) tidy(p, k)

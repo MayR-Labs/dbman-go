@@ -686,6 +686,10 @@ func liveSafety(l *liveDB) {
 	undo(l.T, l.d)
 	l.expect(cats, before)
 
+	if !standin || l.pg {
+		l.links()
+	}
+
 	// a temporary table of someone's own SQL never stands in for the real one
 	for range 6 { // more than the pool holds
 		if standin {
@@ -709,6 +713,64 @@ func liveSafety(l *liveDB) {
 	}
 	if !l.pg {
 		l.zeroDates(standin)
+	}
+}
+
+// links that share a column, rows that point to themselves, and keys that the
+// database takes for equal
+func (l *liveDB) links() {
+	key := func(cols ...any) *Key {
+		k := &Key{}
+		for _, c := range cols {
+			if n, ok := c.(int); ok {
+				k.Cols = append(k.Cols, intv(int64(n)))
+			} else {
+				k.Cols = append(k.Cols, text(c.(string)))
+			}
+		}
+		return k
+	}
+	gone := func(table string, cols ...any) Edit { return Edit{Table: table, Kind: "delete", Key: key(cols...)} }
+
+	l.must("CREATE TABLE people (tenant INT, id INT, PRIMARY KEY (tenant, id))")
+	l.must("CREATE TABLE teams (tenant INT, id INT, PRIMARY KEY (tenant, id))")
+	l.must(`CREATE TABLE tasks (id INT PRIMARY KEY, tenant INT, person INT, team INT,
+		FOREIGN KEY (tenant, person) REFERENCES people (tenant, id) ON DELETE SET NULL,
+		FOREIGN KEY (tenant, team) REFERENCES teams (tenant, id) ON DELETE CASCADE)`)
+	l.must("INSERT INTO people VALUES (1, 5); INSERT INTO teams VALUES (1, 7); INSERT INTO tasks VALUES (1, 1, 5, 7)")
+	for _, edits := range [][]Edit{{gone("people", 1, 5), gone("teams", 1, 7)}, {gone("teams", 1, 7), gone("people", 1, 5)}} {
+		if s := backAndForth(l.T, l.d, "SELECT * FROM tasks", edits...); s.Undo != UndoRows {
+			l.Errorf("links that share a column: no undo: %s", s.Reason)
+		}
+		undo(l.T, l.d)
+		l.expect("SELECT * FROM tasks", `[[1,1,5,7]]`)
+	}
+
+	for _, e := range []Edit{{Table: "cat", Kind: "insert", Set: set("id", 9, "parent", 9, "name", "own")}, gone("cat", 8)} {
+		if e.Kind == "delete" {
+			l.must("INSERT INTO cat VALUES (8, 8, 'itself')")
+		}
+		if s := backAndForth(l.T, l.d, "SELECT * FROM cat ORDER BY id", e); s.Undo != UndoRows {
+			l.Errorf("a row that points to itself: no undo: %s", s.Reason)
+		}
+	}
+	l.must("DELETE FROM cat WHERE id > 4")
+
+	if l.pg {
+		return
+	}
+	// what MySQL and MariaDB take for equal depends on the collation
+	for _, up := range []string{"abc", "ABC ", "ÁBC"} {
+		l.must("CREATE TABLE code (c VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci PRIMARY KEY, up VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci, FOREIGN KEY (up) REFERENCES code (c) ON DELETE CASCADE)")
+		l.must("INSERT INTO code VALUES ('ABC', NULL); INSERT INTO code VALUES ('B', '" + up + "')")
+		p, err := l.d.PlanEdits(ctx, []Edit{gone("code", "ABC")}, nil)
+		if err != nil || p.Undo != UndoNone || !strings.Contains(strings.Join(p.Warnings, " "), "1 row") {
+			l.Errorf("%q for ABC: %+v, %v", up, p, err)
+		}
+		if p, err := l.d.PlanStructure(ctx, Op{Op: EmptyTable, Table: "code"}); err != nil || p.Undo != UndoNone {
+			l.Errorf("%q for ABC, emptying: %+v, %v", up, p, err)
+		}
+		l.must("DROP TABLE code")
 	}
 }
 

@@ -42,20 +42,25 @@ function DrawerField({ t, table, c, n, row, no }) {
   // when the typing began, so that saving notices what others changed meanwhile
   const [draft, setDraft] = useState(null)
   const typing = {
-    onInput: (e) => { const s = e.target.value; setDraft((d) => ({ s, from: d?.from || row })) },
+    onInput: (e) => {
+      const d = S.drawer
+      if (draft === null) Object.assign(d, { from: row, i: n })
+      setDraft(e.target.value)
+    },
     onBlur: () => {
-      if (!draft) return
+      if (draft === null) return
+      const from = S.drawer?.from || row, old = valueOf(t, from, n)
+      if (S.drawer) S.drawer.from = null
       setDraft(null)
-      const old = valueOf(t, draft.from, n)
-      if (!(draft.s === '' && (old === null || old === undefined))) stage(t, draft.from, c.name, draft.s)
+      if (!(draft === '' && (old === null || old === undefined))) stage(t, from, c.name, draft)
     },
   }
   const area = typeof v === 'string' && (v.length > 60 || v.includes('\n'))
   const choices = c.class === 'enum' && c.enum?.length
   const body = hide ? html`<input class="in mono" disabled value="••••••" />`
     : choices ? html`<select class="in mono" disabled=${off} onChange=${(e) => stage(t, row, c.name, e.target.value === '\0' ? null : e.target.value)}>${(!c.notNull || v == null) && html`<option value=${'\0'} selected=${v == null}>NULL</option>`}${c.enum.map((x) => html`<option key=${x} selected=${v === x}>${x}</option>`)}</select>`
-    : area && !off ? html`<textarea class="in mono" rows=${Math.min(8, v.split('\n').length + 1)} spellcheck="false" ...${typing} value=${draft?.s ?? v} />`
-    : html`<input class="in mono" spellcheck="false" disabled=${off} placeholder=${hint} value=${draft?.s ?? (v == null ? '' : show(v))} ...${typing} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} />`
+    : area && !off ? html`<textarea class="in mono" rows=${Math.min(8, v.split('\n').length + 1)} spellcheck="false" ...${typing} value=${draft ?? v} />`
+    : html`<input class="in mono" spellcheck="false" disabled=${off} placeholder=${hint} value=${draft ?? (v == null ? '' : show(v))} ...${typing} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} />`
   return html`<div class=${cx('f', changed && 'chg')}><span><label>${c.pk ? html`<${Icon} name="key" />` : null}${c.name} <small>${c.type.toLowerCase()}${c.notNull ? ', required' : ''}</small></label><span class="sp"></span>
     ${fks.map((f) => v != null && html`<button type="button" class="tiny" onClick=${() => follow(t, table, f, row)}>Open in ${f.table}</button>`)}
     ${!hide && v != null && html`<button type="button" class="tiny" onClick=${() => open('cell', { t, row, i: n })}>Expand</button>`}

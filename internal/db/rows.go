@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -448,6 +449,8 @@ func (s *Schema) incoming(t *Table) []incoming {
 	return out
 }
 
+var collates = regexp.MustCompile(`(?i)\bCOLLATE\b`)
+
 // linkWhere finds the rows of from that point to t's row; ok is false when the
 // row's own values are NULL, so nothing can point to it
 func (d *DB) linkWhere(from *Table, f ForeignKey, t *Table, row []Value) (where string, filters []Filter, ok bool, err error) {
@@ -472,7 +475,14 @@ func (d *DB) linkWhere(from *Table, f ForeignKey, t *Table, row []Value) (where 
 		if err != nil {
 			return "", filters, false, err
 		}
-		parts = append(parts, d.e.quote(col)+" = "+lit)
+		part := d.e.quote(col) + " = " + lit
+		if d.lite != nil && collates.MatchString(t.SQL) {
+			// SQLite compares links by the rules of the column they point to,
+			// and a comparison by those of the column on its left
+			to := "p__." + d.e.quote(f.To[i])
+			part = fmt.Sprintf("EXISTS (SELECT 1 FROM %s AS p__ WHERE %s = %s AND %s = %s.%s)", d.e.rel(t), to, lit, to, d.e.rel(from), d.e.quote(col))
+		}
+		parts = append(parts, part)
 		filters = append(filters, Filter{Column: col, Op: "=", Value: v.Plain(), Exact: &v})
 	}
 	return strings.Join(parts, " AND "), filters, true, nil

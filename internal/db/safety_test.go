@@ -470,3 +470,121 @@ func TestCSVRoundTrip(t *testing.T) {
 		t.Error("took text that isn't UTF-8")
 	}
 }
+
+// Making a table again drops the old one. The rows that point to it must not
+// notice, also when someone's own SQL ran before.
+func TestRebuildKeepsLinkedRows(t *testing.T) {
+	const family = `CREATE TABLE city (id INTEGER PRIMARY KEY); INSERT INTO city VALUES (1);
+	CREATE TABLE parent (id INTEGER PRIMARY KEY, city_id INTEGER, name TEXT);
+	CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent (id) %s);
+	INSERT INTO parent VALUES (1, 1, 'a'), (2, 1, 'b'); INSERT INTO child VALUES (10, 1), (11, 2), (12, 2);`
+	for _, action := range []string{"", "ON DELETE CASCADE", "ON DELETE SET NULL"} {
+		for _, how := range []func(*Options){func(*Options) {}, byRows} {
+			d := open(t, fmt.Sprintf(family, action), how)
+			before := get(t, d, "SELECT * FROM child")
+			for range 2 {
+				if _, err := d.Script(ctx, "UPDATE city SET id = 1", 0, ChangeOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				for _, op := range []Op{{Op: AddLink, Table: "parent", On: []string{"city_id"}, To: "city"}, {Op: DropLink, Table: "parent", On: []string{"city_id"}}} {
+					if _, err := d.Structure(ctx, op, ChangeOptions{}); err != nil {
+						t.Fatalf("%q: %v", action, err)
+					}
+					expect(t, d, "SELECT * FROM child", before)
+				}
+			}
+			if _, err := d.SaveEdits(ctx, []Edit{addition("child", "parent_id", 99)}, ChangeOptions{}); err == nil {
+				t.Error("links aren't checked any more")
+			}
+		}
+	}
+}
+
+// backAndForth makes a change, and checks an undo that is offered
+func backAndForth(t *testing.T, d *DB, all string, edits ...Edit) *Saved {
+	t.Helper()
+	before := get(t, d, all)
+	s := save(t, d, edits...)
+	if s.Undo == UndoNone {
+		return s
+	}
+	after := get(t, d, all)
+	b, err := d.Back(ctx, s.ID, false)
+	if err != nil {
+		t.Errorf("undo: %v", err)
+		return s
+	}
+	expect(t, d, all, before)
+	if _, err := d.Back(ctx, b.ID, false); err != nil {
+		t.Errorf("reversing it: %v", err)
+	}
+	expect(t, d, all, after)
+	return s
+}
+
+// Two links that share a column: clearing one breaks the other
+func TestLinksThatShareAColumn(t *testing.T) {
+	const teams = `CREATE TABLE users (tenant INTEGER, id INTEGER, PRIMARY KEY (tenant, id));
+	CREATE TABLE teams (tenant INTEGER, id INTEGER, PRIMARY KEY (tenant, id));
+	CREATE TABLE tasks (id INTEGER PRIMARY KEY, tenant INTEGER, user_id INTEGER, team_id INTEGER,
+		FOREIGN KEY (tenant, user_id) REFERENCES users (tenant, id) ON DELETE SET NULL,
+		FOREIGN KEY (tenant, team_id) REFERENCES %s (tenant, id) ON DELETE CASCADE);
+	INSERT INTO users VALUES (1, 5); INSERT INTO teams VALUES (1, 7); INSERT INTO tasks VALUES (1, 1, 5, %d);`
+	for _, edits := range [][]Edit{{removal("users", 1), removal("teams", 1)}, {removal("teams", 1), removal("users", 1)}} {
+		if s := backAndForth(t, open(t, fmt.Sprintf(teams, "teams", 7), byRows), "SELECT * FROM tasks", edits...); s.Undo != UndoRows {
+			t.Errorf("no undo: %s", s.Reason)
+		}
+	}
+	// both to the same row: which comes first is up to the database
+	if s := backAndForth(t, open(t, fmt.Sprintf(teams, "users", 5), byRows), "SELECT * FROM tasks", removal("users", 1)); s.Undo != UndoNone {
+		t.Error("undo is offered, although nobody can say what happens to the task")
+	}
+}
+
+func TestRowsThatPointToThemselves(t *testing.T) {
+	const cats = "CREATE TABLE cat (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES cat (id)); INSERT INTO cat VALUES (1, 1)"
+	for _, e := range []Edit{addition("cat", "id", 9, "parent", 9), removal("cat", 1)} {
+		if s := backAndForth(t, open(t, cats, byRows), "SELECT * FROM cat", e); s.Undo != UndoRows {
+			t.Errorf("no undo: %s", s.Reason)
+		}
+	}
+}
+
+// Keys that a database takes for equal, though they are written differently
+func TestKeysWrittenDifferently(t *testing.T) {
+	const codes = `CREATE TABLE code (c TEXT PRIMARY KEY COLLATE NOCASE, up TEXT %s REFERENCES code (c) ON DELETE CASCADE);
+	INSERT INTO code VALUES ('ABC', NULL), ('B', 'abc'), ('D', 'b')`
+	for _, collate := range []string{"", "COLLATE NOCASE"} {
+		d := open(t, fmt.Sprintf(codes, collate), byRows)
+		p, err := d.PlanEdits(ctx, []Edit{removal("code", 1)}, nil)
+		if err != nil || p.Undo != UndoNone || !strings.Contains(strings.Join(p.Warnings, " "), "2 rows") {
+			t.Errorf("%q: %+v, %v", collate, p, err)
+		}
+		if p, err := d.PlanStructure(ctx, Op{Op: EmptyTable, Table: "code"}); err != nil || p.Undo != UndoNone {
+			t.Errorf("%q, emptying: %+v, %v", collate, p, err)
+		}
+		links, err := d.Linked(ctx, "code", rowKey(1))
+		if err != nil || len(links) != 1 || links[0].Count != 1 {
+			t.Errorf("%q: linked rows: %+v, %v", collate, links, err)
+		}
+	}
+	// 1 and 1.0 are the same number
+	d := open(t, "CREATE TABLE cat (id INTEGER PRIMARY KEY, up REAL REFERENCES cat (id)); INSERT INTO cat VALUES (1, NULL), (2, 1), (3, 2)", byRows)
+	before := get(t, d, "SELECT * FROM cat")
+	if s := backAndForth(t, d, "SELECT * FROM cat", removal("cat", 1), removal("cat", 2), removal("cat", 3)); s.Undo != UndoRows {
+		t.Errorf("no undo: %s", s.Reason)
+	}
+	d = open(t, "CREATE TABLE cat (id INTEGER PRIMARY KEY, up REAL REFERENCES cat (id)); INSERT INTO cat VALUES (1, NULL), (2, 1), (3, 2)", byRows)
+	if _, err := d.Structure(ctx, Op{Op: EmptyTable, Table: "cat"}, ChangeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	undo(t, d)
+	expect(t, d, "SELECT * FROM cat", before)
+}
+
+func TestCSVHeaderOverTwoLines(t *testing.T) {
+	data, err := ReadData(strings.NewReader("\"first\r\nname\",b\r\n1,2\r\n"), "csv")
+	if err != nil || data.Columns[0] != "first\r\nname" || data.Columns[1] != "b" {
+		t.Errorf("%q, %v", data.Columns, err)
+	}
+}

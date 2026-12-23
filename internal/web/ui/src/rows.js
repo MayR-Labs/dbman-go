@@ -56,6 +56,7 @@ export function why(t, table, c, row) {
   if (c.generated) return `${c.name} is computed by the database`
   if (c.auto && !row.isNew) return `The ${c.name} is set by the database`
   if (row.sent) return 'This row is being saved'
+  if (!row.isNew && changeOf(t.db, t.table, row.key)?.sent?.key) return 'This row is being saved'
   if (!row.isNew && changeOf(t.db, t.table, row.key)?.del) return 'This row is marked for deletion'
   return ''
 }
@@ -165,7 +166,7 @@ function Cell({ t, table, c, v, row, hide }) {
 }
 
 function Editor({ t, c, row, i, done }) {
-  const { from, start } = useRef(t.edit).current, v = valueOf(t, from, i)
+  const { current: ed } = useRef(t.edit), { from, start } = ed, v = valueOf(t, from, i)
   const el = useRef(null), over = useRef(false)
   const choices = c.class === 'enum' && c.enum?.length ? c.enum.map((x) => [x, x]) : c.class === 'bool' && (v === null || v === undefined || typeof v === 'boolean' || v === 0 || v === 1) ? (dbOf(t.db).type === 'pgsql' ? [['true', 'true'], ['false', 'false']] : [['1', '1 (true)'], ['0', '0 (false)']]) : null
   useLayoutEffect(() => { el.current.focus(); if (start === undefined) el.current.select?.() }, [])
@@ -173,7 +174,7 @@ function Editor({ t, c, row, i, done }) {
     if (over.current) return
     over.current = true
     t.edit = null
-    const s = el.current.value
+    const s = el.current.value, { from } = ed, v = valueOf(t, from, i) // a save may have moved it on
     if (save && choices) {
       if (s === '\0') v !== null && v !== undefined && stage(t, from, c.name, null)
       else if (c.class === 'enum') stage(t, from, c.name, s)

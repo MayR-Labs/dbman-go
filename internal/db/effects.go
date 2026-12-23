@@ -26,6 +26,36 @@ const (
 	maxKept        = 1000   // rows counted that keep a delete from working
 )
 
+// cause is the link through which a delete reached another row
+type cause struct {
+	edit   int
+	action string
+	cols   []string
+}
+
+// shares reports whether two links have a column in common, so that clearing
+// one of them breaks the other
+func (c *cause) shares(f *ForeignKey) bool {
+	for _, a := range c.cols {
+		for _, b := range f.Columns {
+			if strings.EqualFold(a, b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pointedAt reports whether links of any table point to one of these columns
+func (s *Schema) pointedAt(t *Table, cols []string) bool {
+	for _, in := range s.incoming(t) {
+		if (&cause{cols: cols}).shares(&ForeignKey{Columns: in.fk.To}) {
+			return true
+		}
+	}
+	return false
+}
+
 // effects follows the links of rows about to be deleted. What a database does
 // to linked rows by itself is easy to miss, so it is said in the review, and
 // undo needs those rows as well.
@@ -33,6 +63,7 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	gone := map[string]bool{}     // rows that are deleted by now
 	chosen := map[string]int{}    // the edit that deletes a row by itself
 	state := map[string][]Value{} // rows as they are by now, when a link was cleared
+	by := map[string]*cause{}     // what deleted or cleared a row
 	deleted, cleared := map[string]int{}, map[string]int{}
 	total := 0
 	type link struct{ table, id string }
@@ -45,6 +76,7 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	}
 	var follow func(edit int, t *Table, row []Value, depth int) error
 	follow = func(edit int, t *Table, row []Value, depth int) error {
+		target := t.valueIn(row[t.skip():])
 		for _, in := range sc.incoming(t) {
 			action := strings.ToUpper(in.fk.OnDelete)
 			where, _, ok, err := d.linkWhere(in.from, in.fk, t, row)
@@ -80,12 +112,26 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 				}
 				row, own := r[in.from.skip():], -1
 				if k != nil {
+					was := by[id(in.from, k)]
+					// one statement may reach a row in two ways, and which comes
+					// first is up to the database
+					torn := was != nil && was.edit == edit && was.shares(&in.fk)
 					if gone[id(in.from, k)] {
+						if torn && action != "CASCADE" && was.action == "CASCADE" {
+							w.noUndo("rows of " + in.from.Name + " are both deleted and unlinked by it")
+						}
 						continue
 					}
 					if now := state[id(in.from, k)]; now != nil {
+						if in.from.parent(&in.fk, now) == "" { // no longer points here
+							if torn {
+								w.noUndo("rows of " + in.from.Name + " are linked in two ways to what is deleted")
+							}
+							continue
+						}
 						row = now
 					}
+					by[id(in.from, k)] = &cause{edit, action, in.fk.Columns}
 					if n, ok := chosen[id(in.from, k)]; ok {
 						own = n
 					}
@@ -102,6 +148,9 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 						w.noUndo("linked rows of " + in.from.Name + " are set to their default")
 						continue
 					}
+					if sc.pointedAt(in.from, in.fk.Columns) {
+						w.noUndo("the link it clears in " + in.from.Name + " is part of a key that other rows point to")
+					}
 					op := rowOp{Table: in.from.Name, Kind: "update", Key: k, Cols: in.from.names(), Before: row, edit: edit}
 					op.After = append([]Value{}, op.Before...)
 					for j, name := range op.Cols {
@@ -116,6 +165,9 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 					}
 					w.addOp(op)
 					continue
+				}
+				if in.from.parent(&in.fk, row) != pointer(t.Name, in.fk.To, target, exactly) {
+					w.noUndo(spelled(in.from))
 				}
 				if k != nil {
 					gone[id(in.from, k)] = true
@@ -216,8 +268,8 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 				ops = append(ops, rowOp{Table: p.table.Name, Kind: "delete", Before: row})
 			}
 		}
-		if !sc.restorable(ops) {
-			w.noUndo("the rows it deletes point to each other in a circle")
+		if why := sc.restorable(ops); why != "" {
+			w.noUndo(why)
 		}
 	}
 	if len(w.t)+len(w.ops) > maxLogRows {

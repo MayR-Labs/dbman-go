@@ -96,7 +96,10 @@ func readCSV(r *bufio.Reader, format string) (*Data, error) {
 		}
 		if d.Columns == nil {
 			for i, c := range rec {
-				c = strings.TrimSpace(c)
+				c = strings.TrimSpace(strings.ReplaceAll(c, "\xff", "\r"))
+				if !utf8.ValidString(c) {
+					return nil, errors.New("the file isn't UTF-8 text: save it as UTF-8 first")
+				}
 				if c == "" {
 					c = "column_" + strconv.Itoa(i+1)
 				}

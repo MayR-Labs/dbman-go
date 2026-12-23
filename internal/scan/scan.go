@@ -115,17 +115,11 @@ var EnvFiles = []string{".env", ".env.local", ".env.development"}
 
 // NeedsEnvFiles lists the files a config has to name for these databases to
 // open, or nothing when the ones dbman reads by itself are enough
-func NeedsEnvFiles(dir string, found []Found) []string {
+func NeedsEnvFiles(found []Found) []string {
 	if !slices.ContainsFunc(found, func(f Found) bool { return f.Env != "" && !slices.Contains(config.DefaultEnvFiles, f.Env) }) {
 		return nil
 	}
-	var out []string
-	for _, name := range []string{".env", ".env.development", ".env.local"} { // the last one wins, as in most frameworks
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			out = append(out, name)
-		}
-	}
-	return out
+	return []string{".env", ".env.development", ".env.local"} // the last one wins, as in most frameworks
 }
 
 // Settings finds the database settings in the project's .env files. The

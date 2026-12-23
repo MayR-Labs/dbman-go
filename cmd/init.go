@@ -68,7 +68,7 @@ Without a terminal, or with --yes, everything found is added.`,
 					picked = append(picked, found[i])
 				}
 			}
-			envFiles = scan.NeedsEnvFiles(".", picked)
+			envFiles = scan.NeedsEnvFiles(picked)
 			for _, f := range picked {
 				conns = append(conns, f.Connection)
 			}

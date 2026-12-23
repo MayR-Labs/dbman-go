@@ -73,14 +73,14 @@ func TestNeedsEnvFiles(t *testing.T) {
 	for _, c := range []struct {
 		file string
 		want string
-	}{{".env", ""}, {".env.local", ""}, {".env.development", ".env.development"}} {
+	}{{".env", ""}, {".env.local", ""}, {".env.development", ".env,.env.development,.env.local"}} {
 		dir := t.TempDir()
 		put(t, dir, c.file, "DATABASE_URL=postgres://me@localhost:5432/blog\n")
 		found := Project(dir, nil)
 		if len(found) != 1 {
 			t.Fatalf("%s: found %+v", c.file, found)
 		}
-		names := NeedsEnvFiles(dir, found)
+		names := NeedsEnvFiles(found)
 		if strings.Join(names, ",") != c.want {
 			t.Errorf("%s: %v", c.file, names)
 		}

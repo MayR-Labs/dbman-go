@@ -465,6 +465,9 @@ func (d *DB) invert(ctx context.Context, s session, sc *Schema, op rowOp) (strin
 			if !ok {
 				continue
 			}
+			if in.from == t { // a row that points to itself goes with it
+				lw += " AND NOT (" + where + ")"
+			}
 			if v, err := all(ctx, s, "SELECT 1 FROM "+d.e.rel(in.from)+" WHERE "+lw+" LIMIT 1"); err != nil {
 				return "", rowOp{}, err
 			} else if len(v) > 0 {

@@ -492,7 +492,7 @@ func (d *DB) emptyTable(ctx context.Context, s session, sc *Schema, w *work, t *
 	}
 	order, ok := t.childrenFirst(cells) // undo starts at the end, with the rows others point to
 	if !ok {
-		w.noUndo("rows of " + t.Name + " point to each other in a circle")
+		w.noUndo("rows of " + t.Name + " point to each other in a circle, or spell the key they point to in another way")
 		return nil
 	}
 	for _, i := range order {

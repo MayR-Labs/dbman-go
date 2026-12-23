@@ -166,6 +166,11 @@ func (d *DB) changeLocked(ctx context.Context, o ChangeOptions, fkOff bool, buil
 		if d.lite.conn == nil {
 			return nil, ErrReadOnly
 		}
+		if d.lite.used { // or write would do it, after the settings are made
+			if err := d.lite.renew(ctx); err != nil {
+				return nil, d.fail(ctx, err)
+			}
+		}
 		defer func() {
 			for _, q := range []string{"PRAGMA foreign_keys = 1", "PRAGMA legacy_alter_table = 0"} {
 				if _, err := d.lite.conn.ExecContext(context.Background(), q); err != nil {
@@ -182,6 +187,15 @@ func (d *DB) changeLocked(ctx context.Context, o ChangeOptions, fkOff bool, buil
 		return nil, d.fail(ctx, err)
 	}
 	defer s.rollback()
+	if d.lite != nil && fkOff {
+		// Dropping the old table of a rebuild would delete the rows that point
+		// to it, so this is asked rather than assumed.
+		if v, err := one(ctx, s, "PRAGMA foreign_keys"); err != nil {
+			return nil, d.fail(ctx, err)
+		} else if len(v) != 1 || v[0].V != "0" {
+			return nil, errors.New("SQLite kept checking links, so nothing was changed. Close dbman and try again")
+		}
+	}
 	d.notice(ctx)
 	w := &work{}
 	w.Undo, w.Reason = d.undoMode()
