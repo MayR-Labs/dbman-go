@@ -311,6 +311,38 @@ func (d *DB) Rows(ctx context.Context, q RowsQuery) (*Page, error) {
 	return p, err
 }
 
+// Current reads rows again by their keys. One that is gone is left out.
+func (d *DB) Current(ctx context.Context, table string, keys []*Key) (*Page, error) {
+	ctx, cancel := d.timeout(ctx)
+	defer cancel()
+	p := &Page{Rows: []Row{}, Columns: []string{}}
+	err := d.reading(ctx, func(s session) error {
+		t, err := d.table(ctx, s, table)
+		if err != nil {
+			return err
+		}
+		for _, c := range t.Columns {
+			p.Columns = append(p.Columns, c.Name)
+		}
+		for _, k := range keys {
+			vals, err := d.row(ctx, s, t, k, false)
+			if err != nil {
+				return err
+			}
+			if vals == nil {
+				continue
+			}
+			r := Row{Key: k, Cells: make([]any, len(t.Columns))}
+			for i := range t.Columns {
+				r.Cells[i] = vals[i+t.skip()].Present(false)
+			}
+			p.Rows = append(p.Rows, r)
+		}
+		return nil
+	})
+	return p, err
+}
+
 // Cell returns one value in full
 func (d *DB) Cell(ctx context.Context, table, column string, k *Key) (any, error) {
 	ctx, cancel := d.timeout(ctx)

@@ -25,7 +25,7 @@ type Options struct {
 
 // Result says how B differs from A
 type Result struct {
-	Same   bool     `json:"same"`
+	Same   bool     `json:"same"`   // false as well when that couldn't be checked in full
 	Tables []Table  `json:"tables"` // only the ones that differ, or couldn't be compared in full
 	Notes  []string `json:"notes"`
 }
@@ -40,7 +40,8 @@ type Table struct {
 	Removed  int64    `json:"removed"`
 	Changed  int64    `json:"changed"`
 	Examples []Row    `json:"examples"`
-	Note     string   `json:"note,omitempty"` // why its rows weren't compared
+	Note     string   `json:"note,omitempty"`    // about how its rows were compared
+	Skipped  bool     `json:"skipped,omitempty"` // its rows weren't compared, so they may differ
 }
 
 // Change to a table's definition. A or B is empty when that side doesn't have it.
@@ -120,7 +121,7 @@ func Compare(ctx context.Context, a, b *db.DB, o Options) (*Result, error) {
 			}
 		}
 		differs := len(t.Schema) > 0 || t.Added+t.Removed+t.Changed > 0
-		if differs {
+		if differs || t.Skipped {
 			out.Same = false
 		}
 		if differs || t.Note != "" {
@@ -319,7 +320,7 @@ func (c *comparison) rows(ctx context.Context, a, b *db.Table, t *Table) error {
 		return nil
 	})
 	if errors.Is(err, errTooMany) {
-		t.Note = fmt.Sprintf("its rows weren't compared: there are more than %d", c.o.MaxRows)
+		t.Note, t.Skipped = fmt.Sprintf("its rows weren't compared: there are more than %d", c.o.MaxRows), true
 		return nil
 	}
 	if err != nil {

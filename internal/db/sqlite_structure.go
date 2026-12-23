@@ -115,13 +115,13 @@ func (e *sqliteEngine) structure(w *work, sc *Schema, op Op) error {
 			return err
 		}
 		w.fkCheck = t.Name
-		return e.rebuild(w, t, def)
+		return e.rebuild(w, sc, t, def)
 	case DropLink:
 		def, err := removeLink(t.SQL, op.On)
 		if err != nil {
 			return err
 		}
-		return e.rebuild(w, t, def)
+		return e.rebuild(w, sc, t, def)
 	default:
 		return fmt.Errorf("unknown change %q", op.Op)
 	}
@@ -131,10 +131,14 @@ func (e *sqliteEngine) structure(w *work, sc *Schema, op Op) error {
 // rebuild gives a table a new definition the way SQLite's documentation says
 // to: make the new table, copy the rows, and put it in the old one's place.
 // It runs with foreign_keys off, and links are checked before it is saved.
-func (e *sqliteEngine) rebuild(w *work, t *Table, def string) error {
+func (e *sqliteEngine) rebuild(w *work, sc *Schema, t *Table, def string) error {
 	if t.SQL == "" {
 		return errors.New("this table's definition can't be read")
 	}
+	// While the table is away, SQLite would refuse to rename the new one because
+	// of a view or trigger that reads it. The older way of renaming doesn't look.
+	readElsewhere := slices.ContainsFunc(sc.Tables, func(o *Table) bool { return o.Kind == "view" || o != t && len(o.Triggers) > 0 })
+	numbered := slices.ContainsFunc(tokens(t.SQL), func(t token) bool { return t.kind == 'w' && strings.EqualFold(t.text, "AUTOINCREMENT") })
 	steps := func(from, to string) ([]string, error) {
 		tmp := "dbman_new_" + t.Name
 		made, err := renameInCreate(to, e.quote(tmp))
@@ -154,8 +158,20 @@ func (e *sqliteEngine) rebuild(w *work, t *Table, def string) error {
 		out := []string{
 			made,
 			"INSERT INTO " + e.quote(tmp) + " (" + list + ") SELECT " + list + " FROM " + e.quote(t.Name),
-			"DROP TABLE " + e.quote(t.Name),
-			"ALTER TABLE " + e.quote(tmp) + " RENAME TO " + e.quote(t.Name),
+		}
+		if numbered { // go on counting where it was, so no number is used twice
+			out = append(out,
+				"DELETE FROM sqlite_sequence WHERE name = "+quoteText(tmp),
+				"INSERT INTO sqlite_sequence (name, seq) SELECT "+quoteText(tmp)+", seq FROM sqlite_sequence WHERE name = "+quoteText(t.Name))
+		}
+		if readElsewhere {
+			out = append(out, "PRAGMA legacy_alter_table = 1")
+		}
+		out = append(out,
+			"DROP TABLE "+e.quote(t.Name),
+			"ALTER TABLE "+e.quote(tmp)+" RENAME TO "+e.quote(t.Name))
+		if readElsewhere {
+			out = append(out, "PRAGMA legacy_alter_table = 0")
 		}
 		for _, x := range t.Indexes {
 			if x.SQL != "" {

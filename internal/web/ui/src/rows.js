@@ -1,6 +1,6 @@
 // A table's rows: the grid, its keyboard, editing, filters and paging
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
-import { html, cx, Icon, plural, mod } from './lib.js'
+import { html, cx, Icon, plural, mod, same } from './lib.js'
 import { S, draw, say, open, menu, locked, guard, auto, set, act, tableOf, linkOf, hidden, isPrivate, setPrivate, openTable, loadRows, pageSize, stage, removeRows, keepRow, addRow, newRows, changeOf, countChanges, changesIn, discard, review, sync, keyOf, dbOf, keep } from './state.js'
 import { show, text, isNumber, isLong, isObj, editable, oneLine } from './values.js'
 import { B, Head, Pill, Seg, Switch, Failure, Empty, copy } from './ui.js'
@@ -12,7 +12,10 @@ const opText = Object.fromEntries(ops)
 // ---------- what is on the page ----------
 
 export const rowsOf = (t) => [...newRows(t.db, t.table), ...(t.data?.rows || [])]
-export const sameRow = (a, b) => a && b && (a.isNew || b.isNew ? a === b : keyOf(a.key) === keyOf(b.key))
+export const sameRow = (a, b) => a && b && (a === b || (!a.isNew && !b.isNew && (a.key || b.key ? keyOf(a.key) === keyOf(b.key) : same(a.cells, b.cells))))
+
+// placeOf finds a row, or what it became after loading again
+export const placeOf = (t, row) => { const rows = rowsOf(t), i = rows.indexOf(row); return i >= 0 ? i : rows.findIndex((r) => sameRow(r, row)) }
 
 // valueOf is what a cell shows: the unsaved value, or the loaded one.
 // undefined means the database fills it in.
@@ -52,6 +55,7 @@ export function why(t, table, c, row) {
   if (!table.editable) return table.why || 'These rows can’t be edited'
   if (c.generated) return `${c.name} is computed by the database`
   if (c.auto && !row.isNew) return `The ${c.name} is set by the database`
+  if (row.sent) return 'This row is being saved'
   if (!row.isNew && changeOf(t.db, t.table, row.key)?.del) return 'This row is marked for deletion'
   return ''
 }
@@ -65,7 +69,9 @@ export function beginEdit(t, table, row, i, start) {
   const v = valueOf(t, row, i)
   const long = isLong(v) || !editable(v) || (typeof v === 'string' && (v.length > 200 || v.includes('\n'))) || (isObj(v) && v.t === 'blob')
   if (long && start === undefined) return open('cell', { t, row, i })
-  t.edit = { row: row.isNew ? row.id : keyOf(row.key), i, start }
+  // from is the row as it was when the typing began: when someone else changes
+  // it meanwhile, saving has to notice
+  t.edit = { row: row.isNew ? row.id : keyOf(row.key), i, start, text: start, from: row }
   draw()
 }
 
@@ -159,7 +165,7 @@ function Cell({ t, table, c, v, row, hide }) {
 }
 
 function Editor({ t, c, row, i, done }) {
-  const v = valueOf(t, row, i), start = t.edit.start
+  const { from, start } = useRef(t.edit).current, v = valueOf(t, from, i)
   const el = useRef(null), over = useRef(false)
   const choices = c.class === 'enum' && c.enum?.length ? c.enum.map((x) => [x, x]) : c.class === 'bool' && (v === null || v === undefined || typeof v === 'boolean' || v === 0 || v === 1) ? (dbOf(t.db).type === 'pgsql' ? [['true', 'true'], ['false', 'false']] : [['1', '1 (true)'], ['0', '0 (false)']]) : null
   useLayoutEffect(() => { el.current.focus(); if (start === undefined) el.current.select?.() }, [])
@@ -169,10 +175,10 @@ function Editor({ t, c, row, i, done }) {
     t.edit = null
     const s = el.current.value
     if (save && choices) {
-      if (s === '\0') v !== null && v !== undefined && stage(t, row, c.name, null)
-      else if (c.class === 'enum') stage(t, row, c.name, s)
-      else stage(t, row, c.name, dbOf(t.db).type === 'pgsql' ? s === 'true' : +s)
-    } else if (save && !(s === '' && (v === null || v === undefined))) stage(t, row, c.name, s)
+      if (s === '\0') v !== null && v !== undefined && stage(t, from, c.name, null)
+      else if (c.class === 'enum') stage(t, from, c.name, s)
+      else stage(t, from, c.name, dbOf(t.db).type === 'pgsql' ? s === 'true' : +s)
+    } else if (save && !(s === '' && (v === null || v === undefined))) stage(t, from, c.name, s)
     draw()
     done(move)
   }
@@ -184,7 +190,7 @@ function Editor({ t, c, row, i, done }) {
     if (e.key === 'Tab') { e.preventDefault(); end(true, e.shiftKey ? -1 : 1) }
   }
   if (choices) return html`<select class="ed" ref=${el} aria-label=${'Edit ' + c.name} onKeyDown=${keys} onBlur=${() => end(true, null)}>${(!c.notNull || v === null || v === undefined) && html`<option value=${'\0'} selected=${v === null || v === undefined}>NULL</option>`}${choices.map(([x, l]) => html`<option key=${x} value=${x} selected=${text(v) === x}>${l}</option>`)}</select>`
-  return html`<input class="ed" ref=${el} spellcheck="false" aria-label=${'Edit ' + c.name} value=${start ?? text(v)} onKeyDown=${keys} onBlur=${() => end(true, null)} />`
+  return html`<input class="ed" ref=${el} spellcheck="false" aria-label=${'Edit ' + c.name} value=${t.edit?.text ?? text(v)} onInput=${(e) => { if (t.edit) t.edit.text = e.target.value }} onKeyDown=${keys} onBlur=${() => end(true, null)} />`
 }
 
 export function Grid({ t, table }) {
@@ -357,10 +363,14 @@ export function Rows({ t, table, go }) {
 // ---------- the bar about unsaved changes ----------
 
 export function Bar() {
-  const db = S.db, n = db ? countChanges(db) : 0
+  const db = S.db
+  if (!db || !countChanges(db)) return null
+  // with auto-sync, only new rows wait, and what couldn't be saved
+  const news = Object.values(S.pending[db]).reduce((n, p) => n + p.ins.length, 0), quick = auto(db) && (S.saving[db] > 0 || news === countChanges(db))
+  const n = quick ? news : countChanges(db)
   if (!n) return null
-  const tables = Object.keys(S.pending[db]).filter((t) => changesIn(db, t)), quick = auto(db)
+  const tables = Object.keys(S.pending[db]).filter((t) => (quick ? newRows(db, t).length : changesIn(db, t)))
   const where = tables.length > 3 ? plural(tables.length, 'table') : tables.join(', ')
-  return html`<div id="bar"><strong>${quick ? plural(n, 'change') + ' not saved yet' : plural(n, 'unsaved change')}</strong><span class="muted hidem">in ${where}. ${quick ? 'Fill in new rows, then save.' : 'Nothing is written until you save.'}</span><span class="sp"></span>
-    <${B} onClick=${() => { discard(db); say('Changes discarded') }}>Discard<//>${quick ? html`<${B} primary icon="check" onClick=${() => sync(db)}>Save<//>` : html`<${B} primary title=${mod + ' S'} onClick=${() => review(db)}>Review and save<//>`}</div>`
+  return html`<div id="bar"><strong>${quick ? plural(n, 'new row') + ' not saved yet' : plural(n, 'unsaved change')}</strong><span class="muted hidem">in ${where}. ${quick ? 'Fill in the row, then save.' : auto(db) ? 'Saving at once didn’t work, so nothing is written until you save.' : 'Nothing is written until you save.'}</span><span class="sp"></span>
+    <${B} onClick=${() => { discard(db); say('Changes discarded') }}>Discard<//>${quick ? html`<${B} primary icon="check" onClick=${() => sync(db, true)}>Save<//>` : html`<${B} primary title=${mod + ' S'} onClick=${() => review(db)}>Review and save<//>`}</div>`
 }

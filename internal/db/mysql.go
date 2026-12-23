@@ -185,6 +185,16 @@ func (e *myEngine) write(ctx context.Context) (session, error) {
 
 func (s *mySession) writes() bool { return s.write }
 
+func (s *mySession) taint() { s.dirty = true }
+
+// undoing lets a row with a date such as 0000-00-00 come back as it was. New
+// ones are still refused, unless the server's own settings allow them.
+func (s *mySession) undoing(ctx context.Context) error {
+	s.dirty = true
+	_, err := s.conn.ExecContext(ctx, "SET SESSION sql_mode = (SELECT REPLACE(REPLACE(@@sql_mode, 'NO_ZERO_IN_DATE', ''), 'NO_ZERO_DATE', ''))")
+	return err
+}
+
 func (s *mySession) end() {
 	if s.conn == nil {
 		return

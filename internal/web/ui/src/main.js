@@ -3,10 +3,10 @@ import { render } from 'preact'
 import { useReducer, useEffect } from 'preact/hooks'
 import { html, Mark } from './lib.js'
 import { signIn, hasToken } from './api.js'
-import { S, onDraw, draw, start, open, tableOf, go, routes, review, countChanges, auto, sync, schemaOf } from './state.js'
+import { S, onDraw, draw, start, resume, fail, open, tableOf, go, routes, review, countChanges, auto, sync } from './state.js'
 import { Menu, Toast, Failure, Empty } from './ui.js'
 import { Side, Tabs, Banners, Pick, Unlock, Confirm, Palette } from './shell.js'
-import { Rows, Bar } from './rows.js'
+import { Rows, Bar, rowsOf, placeOf } from './rows.js'
 import { Drawer, CellDialog, FilterDialog, BulkDialog, ReviewDialog, BackDialog, SnapshotDialog, ExportDialog } from './dialogs.js'
 import { Structure, StructureDialog } from './structure.js'
 import { SqlPage, SaveQueryDialog, ScriptDialog } from './sql.js'
@@ -46,7 +46,7 @@ function keys(e) {
     e.preventDefault()
     // an edit still being typed counts
     if (document.activeElement?.matches('input, textarea') && !S.over) document.activeElement.blur()
-    if (!S.over && S.db && countChanges(S.db)) auto(S.db) ? sync(S.db) : review(S.db)
+    if (!S.over && S.db && countChanges(S.db)) auto(S.db) ? sync(S.db, true) : review(S.db)
   }
   if (e.key === 'Escape' && S.side) { S.side = false; draw() }
 }
@@ -59,11 +59,14 @@ function App() {
   if (!S.info) return html`<div class="fatal muted">Loading…</div>`
   const Over = S.over && dialogs[S.over.kind], d = S.drawer
   const showDrawer = d && S.view === 'tab' && S.tab === d.t && d.t.view === 'rows' && tableOf(d.t.db, d.t.table) && d.t.data
+  // the row as it is now, for one that was saved or loaded again
+  const row = showDrawer && rowsOf(d.t)[placeOf(d.t, d.row)]
+  if (showDrawer) row ? (d.row = row) : (S.drawer = null)
   const name = S.view === 'tab' && S.tab ? `${S.tab.kind === 'sql' ? S.tab.name || 'New query' : S.tab.table} · ${S.tab.db}` : S.view === 'home' ? '' : S.view[0].toUpperCase() + S.view.slice(1)
   document.title = name ? `${name} · dbman` : 'dbman'
   return html`<div class="app"><${Side} />${S.side && html`<div class="shade" onClick=${() => { S.side = false; draw() }}></div>`}
       <main><${Tabs} /><${Banners} /><div id="page"><${Page} /></div><${Bar} /></main></div>
-    ${showDrawer && html`<${Drawer} key="drawer" t=${d.t} table=${tableOf(d.t.db, d.t.table)} row=${d.row} />`}
+    ${row && html`<${Drawer} key="drawer" t=${d.t} table=${tableOf(d.t.db, d.t.table)} row=${row} />`}
     ${Over && html`<${Over} key=${S.over.kind + (S.over.op || '') + (S.over.id || '')} over=${S.over} />`}
     <${Menu} /><${Toast} /><${DropZone} />`
 }
@@ -72,4 +75,8 @@ const fatal = (e) => { S.fatal = e; draw() }
 render(html`<${App} />`, document.getElementById('app'))
 signIn().then(() => (hasToken() ? start() : fatal({ status: 401 }))).catch(fatal)
 // a link pasted over this page's address signs in again
-addEventListener('hashchange', () => { if (/^#(token|code)=/.test(location.hash)) location.reload() })
+addEventListener('hashchange', () => {
+  if (!/^#(token|code)=/.test(location.hash)) return
+  if (!S.info) return location.reload()
+  signIn().then(resume).catch(fail)
+})

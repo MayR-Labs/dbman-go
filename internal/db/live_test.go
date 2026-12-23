@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/MayR-Labs/dbman-go/internal/config"
 )
@@ -61,7 +63,7 @@ func live(t *testing.T, url string) {
 		run  func(l *liveDB)
 	}{
 		{"structure", liveStructure}, {"values", liveValues}, {"edits", liveEdits}, {"undo", liveUndo}, {"odd", liveOdd},
-		{"queries", liveQueries}, {"import", liveImport}, {"filters", liveFilters},
+		{"queries", liveQueries}, {"import", liveImport}, {"filters", liveFilters}, {"safety", liveSafety},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			defer wipe(t, d)
@@ -659,6 +661,124 @@ func liveFilters(l *liveDB) {
 	}
 }
 
+// liveSafety is what safety_test.go checks on SQLite, where servers differ
+func liveSafety(l *liveDB) {
+	// the lightweight servers used while developing can't do all of this
+	standin := os.Getenv("DBMAN_TEST_STANDIN") != ""
+	l.must("CREATE TABLE cat (id INT PRIMARY KEY, parent INT, name VARCHAR(20), FOREIGN KEY (parent) REFERENCES cat (id) ON DELETE CASCADE)")
+	l.must("INSERT INTO cat VALUES (1, NULL, 'a'), (2, 1, 'b'), (3, 2, 'c'), (4, 1, 'd')")
+	const cats = "SELECT id, parent, name FROM cat ORDER BY id"
+	before := get(l.T, l.d, cats)
+	del := func(n int) Edit { return Edit{Table: "cat", Kind: "delete", Key: l.keyOf("cat", n)} }
+	for _, edits := range [][]Edit{{del(4), del(1), del(3), del(2)}, {del(1), del(2)}, {del(1)}} {
+		if standin && !l.pg && len(edits) < 4 {
+			continue
+		}
+		if s := save(l.T, l.d, edits...); s.Undo != UndoRows {
+			l.Errorf("no undo: %s", s.Reason)
+			continue
+		}
+		l.expect("SELECT count(*) FROM cat", `[[0]]`)
+		undo(l.T, l.d)
+		l.expect(cats, before)
+	}
+	l.op(Op{Op: EmptyTable, Table: "cat"})
+	undo(l.T, l.d)
+	l.expect(cats, before)
+
+	// a temporary table of someone's own SQL never stands in for the real one
+	for range 6 { // more than the pool holds
+		if standin {
+			break
+		}
+		if _, err := l.d.Script(ctx, "CREATE TEMPORARY TABLE cat AS SELECT 1 AS id, 'temporary' AS name", 0, ChangeOptions{}); err != nil {
+			l.Fatal(err)
+		}
+	}
+	for range 6 {
+		save(l.T, l.d, Edit{Table: "cat", Kind: "update", Key: l.keyOf("cat", 2), Set: set("name", "edited")})
+		l.expect("SELECT name FROM cat WHERE id = 2", `[["edited"]]`)
+		undo(l.T, l.d)
+	}
+
+	if !standin || l.pg {
+		l.everyRow()
+	}
+	if !standin || !l.pg {
+		l.leavesNothing()
+	}
+	if !l.pg {
+		l.zeroDates(standin)
+	}
+}
+
+// SQL that may write runs for every row, however few are shown
+func (l *liveDB) everyRow() {
+	l.must("CREATE TABLE done (id INT)")
+	call := "SELECT note(id) FROM cat ORDER BY id"
+	if l.pg {
+		l.must("CREATE FUNCTION note(n int) RETURNS int LANGUAGE plpgsql AS $$ BEGIN INSERT INTO done VALUES (n); RETURN n; END $$")
+	} else {
+		l.must("CREATE FUNCTION note(n INT) RETURNS INT DETERMINISTIC MODIFIES SQL DATA BEGIN INSERT INTO done VALUES (n); RETURN n; END")
+	}
+	r, err := l.d.Script(ctx, call, 2, ChangeOptions{})
+	if err != nil {
+		l.Fatal(err)
+	}
+	if n := len(r.Results[0].Rows); n != 2 || !r.Results[0].More {
+		l.Errorf("%d rows, more %v", n, r.Results[0].More)
+	}
+	l.expect("SELECT count(*) FROM done", `[[4]]`)
+	l.must("DROP FUNCTION note")
+}
+
+// leaving during an import into a new table leaves nothing behind
+func (l *liveDB) leavesNothing() {
+	data := &Data{Columns: []string{"id", "body"}, CSV: true}
+	for i := range 20_000 {
+		data.Rows = append(data.Rows, []json.RawMessage{raw(fmt.Sprint(i + 1)), raw(strings.Repeat("x", 200))})
+	}
+	for _, wait := range []time.Duration{20 * time.Millisecond, 120 * time.Millisecond, 300 * time.Millisecond} {
+		cctx, cancel := context.WithTimeout(ctx, wait)
+		_, err := l.d.Import(cctx, Import{Table: "big", Create: true}, data, ChangeOptions{})
+		cancel()
+		sc, serr := l.d.Schema(ctx, false)
+		if serr != nil {
+			l.Fatal(serr)
+		}
+		switch left := sc.Table("big") != nil; {
+		case err != nil && left:
+			l.Errorf("after %v: %v, and the table is still there", wait, err)
+		case err == nil && !left:
+			l.Errorf("after %v: it says it worked", wait)
+		case err == nil:
+			l.expect("SELECT count(*) FROM big", `[[20000]]`)
+			l.must("DROP TABLE big")
+		}
+		l.Logf("left after %v: %v", wait, err)
+	}
+
+}
+
+// a date that the server's own settings would refuse still comes back
+func (l *liveDB) zeroDates(standin bool) {
+	op, _ := l.d.infer("logs", &Data{Columns: []string{"at"}, Rows: [][]json.RawMessage{{raw("2026-01-01 10:00:00.123456")}}, CSV: true})
+	if got := op.Columns[len(op.Columns)-1].Type; got != "DATETIME(6)" {
+		l.Errorf("a time with a fraction is stored as %s", got)
+	}
+	if standin {
+		return
+	}
+	l.must("CREATE TABLE old (id INT PRIMARY KEY, d DATE, at DATETIME(6))")
+	if _, err := l.d.Script(ctx, "SET SESSION sql_mode = ''; INSERT INTO old VALUES (1, '0000-00-00', '2026-01-00 10:00:00.123456')", 0, ChangeOptions{}); err != nil {
+		l.Fatal(err)
+	}
+	before := get(l.T, l.d, "SELECT * FROM old")
+	save(l.T, l.d, Edit{Table: "old", Kind: "delete", Key: l.keyOf("old", 1)})
+	undo(l.T, l.d)
+	l.expect("SELECT * FROM old", before)
+}
+
 // Passwords never show in what goes wrong
 func TestConnectErrorsHideThePassword(t *testing.T) {
 	for _, c := range []config.Connection{
@@ -666,6 +786,10 @@ func TestConnectErrorsHideThePassword(t *testing.T) {
 		{Type: config.PgSQL, URL: "postgres://u:s3cr#t@/@127.0.0.1:1/x"},
 		{Type: config.PgSQL, Host: "127.0.0.1", Port: "1", User: "u", Password: "s3cr#t@/", Database: "x"},
 		{Type: config.PgSQL, URL: "postgres://u:s3crt@127.0.0.1:1/x?sslmode=nonsense"},
+		{Type: config.PgSQL, URL: "postgres://127.0.0.1:1/x?user=u&password=s3cret"},
+		{Type: config.PgSQL, URL: "postgres://u:1/s3cret@127.0.0.1:1/x"},
+		{Type: config.MySQL, URL: "mysql://u:1/s3cret@127.0.0.1:1/x"},
+		{Type: config.MySQL, URL: "mysql://127.0.0.1:1/x?user=u&password=s3cret"},
 		{Type: config.MySQL, URL: "mysql://u:s3cr%25t!@127.0.0.1:1/x"},
 		{Type: config.MySQL, Host: "127.0.0.1", Port: "1", User: "u", Password: "s3cr#t@/", Database: "x"},
 		{Type: config.MySQL, URL: "mysql://u:s3crt@127.0.0.1:1/"},

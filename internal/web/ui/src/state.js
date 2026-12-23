@@ -22,6 +22,8 @@ export const S = {
   side: false, // the sidebar, on narrow screens
   fatal: null,
   offline: false,
+  signedOut: false, // dbman was started again, with another key
+  saving: {}, // db -> how many saves are waiting or running
 }
 
 let tick = () => {}
@@ -46,7 +48,7 @@ export function holdToast(on) {
 
 export function fail(e) {
   if (e?.name === 'AbortError') return
-  if (e?.status === 401) { S.fatal = e; return draw() }
+  if (e?.status === 401) { S.info ? (S.signedOut = true) : (S.fatal = e); return draw() } // unsaved changes stay on the page
   if (e?.code === 'offline') { S.offline = true; return draw() }
   if (!e?.status) console.error(e)
   say(e?.message || String(e), { bad: true })
@@ -221,7 +223,6 @@ export const showTab = (t) => go(t.kind === 'sql' ? routes.sql(t.db, t.id) : rou
 const views = ['databases', 'settings', 'diagram', 'snapshots']
 
 function route_() {
-  if (/^#(token|code)=/.test(location.hash)) return // main.js signs in again
   let p = location.hash.slice(1).split('/').filter(Boolean).map(decodeURIComponent)
   if (p[0] === 'new') { // a new window starts with this one tab
     S.tabs = []
@@ -295,11 +296,20 @@ export async function start() {
   try {
     S.tabs = JSON.parse(sessionStorage.getItem('dbman-tabs') || '[]').filter((t) => dbOf(t.db)).map((t) => (t.kind === 'sql' ? sqlTab(t.db, t.id, t) : { ...newTable(t.db, t.table), ...t }))
   } catch { S.tabs = [] }
-  addEventListener('hashchange', route_)
+  addEventListener('hashchange', (e) => /#(token|code)=/.test(e.newURL) || route_()) // main.js signs in again
   addEventListener('beforeunload', (e) => { if (S.dbs.some((d) => countChanges(d.name))) e.preventDefault() })
   setInterval(() => document.visibilityState === 'visible' && pulse(), 4000)
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && pulse())
   route_()
+}
+
+// resume carries on after signing in to a dbman that was started again
+export async function resume() {
+  const [info, settings] = await Promise.all([api('/info'), api('/settings')])
+  if (info.dir !== S.info.dir) return location.reload() // another project
+  Object.assign(S, { info, settings: settings || {}, dbs: merge(info.dbs), signedOut: false, offline: false })
+  S.tab ? showTab(S.tab) : go(routes.page(S.view === 'home' ? 'databases' : S.view, S.db))
+  for (const db of Object.keys(S.schemas)) if (dbOf(db)) changed(db)
 }
 
 // ---------- keeping up with what happens elsewhere ----------
@@ -308,7 +318,7 @@ const revisions = {}
 let asking
 
 export async function pulse() {
-  if (S.fatal) return // the page is no longer signed in
+  if (S.fatal || S.signedOut) return // the page is no longer signed in
   if (asking) return asking.then(() => {})
   const db = S.db
   asking = api('/pulse' + (db ? '?db=' + enc(db) : ''))
@@ -375,10 +385,16 @@ export async function loadRows(t) {
     Object.assign(t, { data, error: null, loading: false })
     const keys = new Set(data.rows.map((r) => keyOf(r.key)))
     for (const k of Object.keys(t.picked)) if (!keys.has(k)) delete t.picked[k]
+    const ed = t.edit
+    if (ed && !ed.from.isNew && !keys.has(ed.row)) { // its row isn't on the page any more
+      t.edit = null
+      if (ed.text !== undefined) stage(t, ed.from, data.columns[ed.i], ed.text)
+    }
   } catch (e) {
     if (t.n !== n || e.name === 'AbortError') return
-    if (e.status === 401 || e.code === 'offline') fail(e)
-    Object.assign(t, { error: e, loading: false })
+    const away = e.status === 401 || e.code === 'offline'
+    if (away) fail(e)
+    Object.assign(t, { error: away && t.data ? null : e, loading: false })
   }
   draw()
 }
@@ -398,6 +414,7 @@ const wasOf = (columns, row) => Object.fromEntries(columns.map((c, i) => [c, row
 // stage records a new value for a cell. row is a loaded row or a new one.
 export function stage(t, row, column, value) {
   if (row.isNew) {
+    if (row.sent) return say('This row is being saved')
     if (value === undefined) delete row.set[column]
     else row.set[column] = value
     return draw()
@@ -405,16 +422,21 @@ export function stage(t, row, column, value) {
   const p = pend(t.db, t.table), k = keyOf(row.key)
   const c = (p.up[k] ||= { key: row.key, was: wasOf(t.data.columns, row), set: {} })
   if (typeof value === 'string') value = typed(value, c.was[column])
-  if (same(value, c.was[column])) delete c.set[column]
+  // while a value is on its way to the database, going back to the old one is a change too
+  if (same(value, c.was[column]) && !(c.sent && column in c.sent.set)) delete c.set[column]
   else c.set[column] = value
-  if (!Object.keys(c.set).length && !c.del) delete p.up[k]
-  auto(t.db) && !newRows(t.db, t.table).length ? sync(t.db) : draw()
+  tidy(p, k)
+  auto(t.db) ? sync(t.db) : draw()
 }
+
+// tidy forgets a change that changes nothing
+const tidy = (p, k) => { const c = p.up[k]; if (c && !c.del && !Object.keys(c.set).length) delete p.up[k] }
 
 export function removeRows(t, rows) {
   const p = pend(t.db, t.table)
   for (const r of rows) {
-    if (r.isNew) p.ins = p.ins.filter((x) => x !== r)
+    if (r.sent) say('This row is being saved')
+    else if (r.isNew) p.ins = p.ins.filter((x) => x !== r)
     else (p.up[keyOf(r.key)] ||= { key: r.key, was: wasOf(t.data.columns, r), set: {} }).del = true
   }
   t.picked = {}
@@ -425,7 +447,7 @@ export function keepRow(t, key) {
   const p = pend(t.db, t.table), c = p.up[keyOf(key)]
   if (!c) return
   delete c.del
-  if (!Object.keys(c.set).length) delete p.up[keyOf(key)]
+  tidy(p, keyOf(key))
   draw()
 }
 
@@ -441,17 +463,94 @@ export function discard(db) {
   draw()
 }
 
-function edits(db) {
+function edits(db, news = true) {
   const out = []
   for (const [table, p] of Object.entries(S.pending[db] || {})) {
     for (const c of Object.values(p.up)) out.push({ table, kind: c.del ? 'delete' : 'update', key: c.key, was: c.was, ...(c.del ? {} : { set: c.set }) })
-    for (const r of [...p.ins].reverse()) out.push({ table, kind: 'insert', set: r.set })
+    if (news) for (const r of [...p.ins].reverse()) out.push({ table, kind: 'insert', set: r.set })
   }
   return out
 }
 
+// send saves the unsaved changes. They stay where they are until the database
+// has them, and what is edited meanwhile is kept for the next save.
+async function send(db, { news = true, expect } = {}) {
+  const list = edits(db, news)
+  if (!list.length) return
+  const body = JSON.parse(JSON.stringify(list)), ups = [], ins = []
+  for (const [table, p] of Object.entries(S.pending[db])) {
+    for (const [k, c] of Object.entries(p.up)) { c.sent = { del: c.del, set: { ...c.set } }; ups.push([table, p, k, c]) }
+    if (news) for (const r of p.ins) { r.sent = true; ins.push([p, r]) }
+  }
+  let saved
+  try {
+    saved = await post(dbPath(db, 'save'), { edits: body, expect })
+  } catch (e) {
+    for (const [, r] of ins) delete r.sent
+    for (const [, p, k, c] of ups) {
+      delete c.sent
+      for (const n of Object.keys(c.set)) if (same(c.set[n], c.was[n])) delete c.set[n]
+      if (p.up[k] === c) tidy(p, k)
+    }
+    throw e
+  }
+  for (const [p, r] of ins) p.ins = p.ins.filter((x) => x !== r)
+  const more = {}
+  for (const [table, p, k, c] of ups) {
+    const { sent } = c
+    delete c.sent
+    settle(db, table, k, sent)
+    if (sent.del) { if (p.up[k] === c) delete p.up[k]; continue }
+    Object.assign(c.was, sent.set)
+    for (const [n, v] of Object.entries(sent.set)) if (n in c.set && same(c.set[n], v)) delete c.set[n]
+    if (p.up[k] === c) tidy(p, k)
+    if (p.up[k] === c) (more[table] ||= []).push(c)
+  }
+  // edited again while it was saved: the database may have stored something
+  // else than what was sent, such as 1.50 for 1.5 or a new updated_at
+  for (const [table, list] of Object.entries(more)) await renew(db, table, list).catch(() => {})
+  done(db, saved)
+  await refresh(db)
+}
+
+// settle puts what was saved in the rows on the page, until they load again
+function settle(db, table, k, { del, set }) {
+  for (const { kind, db: d, table: n, data } of S.tabs) {
+    const i = kind === 'table' && d === db && n === table && data ? data.rows.findIndex((r) => keyOf(r.key) === k) : -1
+    if (i < 0) continue
+    if (del) data.rows.splice(i, 1)
+    else data.rows[i] = { ...data.rows[i], cells: data.rows[i].cells.map((v, j) => (data.columns[j] in set ? set[data.columns[j]] : v)) }
+  }
+}
+
+// renew reads what the changed rows hold now, and returns the changes whose
+// row is gone
+async function renew(db, table, list) {
+  const { columns, rows } = await post(dbPath(db, 'current'), { table, keys: list.map((c) => c.key) })
+  const now = new Map(rows.map((r) => [keyOf(r.key), wasOf(columns, r)]))
+  const p = pend(db, table), gone = []
+  for (const c of list) {
+    const k = keyOf(c.key), was = now.get(k)
+    if (!was) { gone.push(c); continue }
+    c.was = was
+    for (const n of Object.keys(c.set)) if (same(c.set[n], was[n])) delete c.set[n]
+    if (p.up[k] === c) tidy(p, k)
+  }
+  return gone
+}
+
+// Saves wait for each other, so they can't overtake
+let line = Promise.resolve()
+function inLine(db, f) {
+  S.saving[db] = (S.saving[db] || 0) + 1
+  const p = line.then(f).finally(() => { S.saving[db]--; draw() })
+  line = p.catch(() => {})
+  return p
+}
+
 export function review(db = S.db) {
   if (!guard(db) || !countChanges(db)) return
+  if (S.saving[db]) return say('Still saving. Try again in a moment')
   const list = edits(db)
   const over = { kind: 'review', db, count: list.length, tables: Object.keys(S.pending[db]).filter((t) => changesIn(db, t)) }
   S.over = over
@@ -463,36 +562,19 @@ export async function saveReviewed(over) {
   over.busy = true
   draw()
   try {
-    done(over.db, await post(dbPath(over.db, 'save'), { edits: edits(over.db), expect: over.plan.hash }))
-    delete S.pending[over.db]
-    if (S.over === over) S.over = null
-    await refresh(over.db)
+    await inLine(over.db, () => send(over.db, { expect: over.plan.hash }).then(() => { if (S.over === over) S.over = null }))
   } catch (e) {
     Object.assign(over, { busy: false, error: e })
+    if (e.status === 401 || e.code === 'offline') fail(e)
     draw()
   }
 }
 
-// sync saves everything at once, for auto-sync. Edits wait for each other, so
-// they can't overtake.
-let line = Promise.resolve()
-export function sync(db) {
+// sync saves at once, for auto-sync. New rows wait until someone says they
+// are filled in, which is what news means.
+export function sync(db, news = false) {
   draw()
-  line = line.then(async () => {
-    const list = edits(db)
-    if (!list.length) return
-    const sent = S.pending[db]
-    S.pending[db] = {}
-    try {
-      done(db, await post(dbPath(db, 'save'), { edits: list }))
-      await refresh(db)
-    } catch (e) {
-      S.pending[db] = sent // still here, to change or discard
-      fail(e)
-    }
-    draw()
-  })
-  return line
+  return inLine(db, () => send(db, { news })).catch(fail)
 }
 
 // done tells that something was saved, with Undo when that will work
@@ -503,18 +585,14 @@ export function done(db, saved, text) {
 // After a conflict: load what is there now, and keep the changes on top of it
 export async function rebase(db) {
   shut()
-  for (const t of S.tabs.filter((x) => x.kind === 'table' && x.db === db && changesIn(db, x.table))) {
-    await loadRows(t)
-    const p = peek(db, t.table)
-    for (const r of t.data?.rows || []) {
-      const c = p?.up[keyOf(r.key)]
-      if (!c) continue
-      c.was = wasOf(t.data.columns, r)
-      for (const k of Object.keys(c.set)) if (same(c.set[k], c.was[k])) delete c.set[k]
-      if (!Object.keys(c.set).length && !c.del) delete p.up[keyOf(r.key)]
-    }
+  let gone = 0
+  for (const [table, p] of Object.entries(S.pending[db] || {})) {
+    const list = Object.values(p.up)
+    if (!list.length) continue
+    for (const c of await renew(db, table, list)) { delete p.up[keyOf(c.key)]; gone++ }
   }
-  say('These are the current values, with your changes on top')
+  await refresh(db)
+  say('These are the current values, with your changes on top' + (gone ? `. ${plural(gone, 'changed row')} ${gone > 1 ? 'were' : 'was'} deleted by someone else, so there is nothing left to change there.` : ''))
 }
 
 // ---------- undo ----------

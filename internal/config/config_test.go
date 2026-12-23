@@ -24,7 +24,7 @@ func TestStarterIsValid(t *testing.T) {
 	}
 	for _, asJSON := range []bool{false, true} {
 		for _, c := range [][]Connection{nil, conns} {
-			data, err := Starter(4055, asJSON, c)
+			data, err := Starter(4055, asJSON, nil, c)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -186,10 +186,53 @@ func TestPasswordsAreNotShown(t *testing.T) {
 			t.Errorf("%s shows the password: %s", u, d)
 		}
 	}
-	for u, want := range map[string]bool{"postgres://a:b@h/d": true, "postgres://a:${PW}@h/d": false, "postgres://a@h/d": false, "${U}": false, "postgres://h/d": false} {
+	for u, want := range map[string]string{
+		"postgres://me:12/s3cret@h:5/app?sslmode=disable":  "postgres://h:5/app",
+		"postgres://me:12?s3cret@h/app":                    "postgres://h/app",
+		"mysql://me:p#s3cret@h/app":                        "mysql://h/app",
+		"postgres://me@h:5/app?application_name=a@b":       "postgres://me@h:5/app",
+		"postgres://me:${PW}@h/app":                        "postgres://me@h/app",
+		"postgres://${DB_USER}:${PW:-s3cret}@${H:-db}/app": "postgres://${DB_USER}@${H:-db}/app",
+		"${DATABASE_URL:-postgres://me:s3cret@h/app}":      "${DATABASE_URL:-postgres://me@h/app}",
+		"${DATABASE_URL}":                                  "${DATABASE_URL}",
+	} {
+		if got := RedactURL(u); got != want {
+			t.Errorf("%s\n got %s\nwant %s", u, got, want)
+		}
+	}
+	for u, want := range map[string]bool{
+		"postgres://me:12/s3cret@h/app": true, "postgres://me:${PW:-s3cret}@h/app": true, "postgres://me:${PW:-}@h/app": false,
+		"postgres://h/d?user=me&password=x": true, "postgres://h/d?password=${PW}": false, "postgres://h/d?sslpassword=x": true,
+		"${DATABASE_URL:-postgres://me:s3cret@h/app}": true, "postgres://me@h:5/app?application_name=a@b": false,
+		"postgres://a:b@h/d": true, "postgres://a:${PW}@h/d": false, "postgres://a@h/d": false, "${U}": false, "postgres://h/d": false} {
 		if got := (Connection{URL: u}).HasPlainSecret(); got != want {
 			t.Errorf("HasPlainSecret(%s) = %v", u, got)
 		}
+	}
+}
+
+func TestConfigTextIsRedacted(t *testing.T) {
+	for _, y := range []string{
+		"  - {name: a, type: pgsql, url: 'postgres://h/app?user=me&password=s3cret'}\n",
+		"  - {name: a, type: pgsql, url: 'postgres://me:${PW:-s3cret}@h/app'}\n",
+		"  - {name: a, type: pgsql, url: 'postgres://me:1/s3cret@h/app'}\n",
+		"  - {name: a, type: pgsql, host: h, database: d, password: '${PW:-s3cret}'}\n",
+		"  - {name: a, type: pgsql, host: h, database: d, password: \"s3\\x63ret\"}\n",
+		"  - {name: a, type: sqlite, path: a.db} # was postgres://me:s3cret@h/app\n",
+		"  # - {name: a, type: pgsql, host: h, database: d, password: s3cret}\n  - {name: b, type: sqlite, path: b.db}\n",
+	} {
+		data := []byte("version: 1\nconnections:\n" + y)
+		f, err := Decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := RedactText(data, f); strings.Contains(got, "s3cret") || strings.Contains(got, "s3\\x63ret") {
+			t.Errorf("shown:\n%s", got)
+		}
+	}
+	plain := "version: 1\n# url: postgres://me:${PW}@h/app, password: ${PW}\nconnections: []\n"
+	if got := RedactText([]byte(plain), nil); got != plain {
+		t.Errorf("got %s", got)
 	}
 }
 
@@ -228,5 +271,84 @@ func TestMovePassword(t *testing.T) {
 	c := Connection{Name: "a", Type: PgSQL, URL: "postgres://me:p@ss:w@h:1/d?x=1"}
 	if pw := c.TakePassword("${PW}"); pw != "p@ss:w" || c.URL != "postgres://me:${PW}@h:1/d?x=1" || c.HasPlainSecret() {
 		t.Errorf("took %q, left %s", pw, c.URL)
+	}
+	for u, want := range map[string]string{
+		"postgres://me:1/2@h/d":             "postgres://me:${PW}@h/d",
+		"postgres://h/d?password=x&a=b":     "postgres://h/d?password=${PW}&a=b",
+		"postgres://me:x@h/d?password=${Q}": "postgres://me:${PW}@h/d?password=${Q}",
+	} {
+		c := Connection{Name: "a", Type: PgSQL, URL: u}
+		if c.TakePassword("${PW}"); c.URL != want || c.HasPlainSecret() {
+			t.Errorf("%s became %s", u, c.URL)
+		}
+	}
+	for u, want := range map[string]bool{"postgres://me:${PW:-x}@h/d": true, "postgres://me:x@h/d": false, "${U:-postgres://me:x@h/d}": true, "postgres://me:${PW}@h/d": false} {
+		if got := (Connection{URL: u}).SecretInDefault(); got != want {
+			t.Errorf("SecretInDefault(%s) = %v", u, got)
+		}
+	}
+}
+
+// Comments stay, and stay where they belong
+func TestAddKeepsComments(t *testing.T) {
+	c := Connection{Name: "new", Type: SQLite, Path: "./new.db"}
+	for _, in := range []string{
+		"connections: [{name: a, type: sqlite, path: ./a.db}] # ours\nserver: {port: 4051} # not 4050\n",
+		"connections:\n  - name: a\n    type: sqlite\n    path: ./a.db\n    # production: true (ask Ada first)\n",
+		"connections:\n  - name: a\n    type: sqlite\n    path: ./a.db\n\n# the rest\nserver:\n  port: 4051\n",
+		"connections: # ours\n  - {name: a, type: sqlite, path: ./a.db} # first\n  # the end\n",
+	} {
+		in = "version: 1\n" + in
+		p := filepath.Join(t.TempDir(), "dbman.yaml")
+		if err := os.WriteFile(p, []byte(in), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := Add(p, c); err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		b, _ := os.ReadFile(p)
+		out := string(b)
+		for _, l := range strings.Split(in, "\n") {
+			if _, note, ok := strings.Cut(l, "#"); ok && !strings.Contains(out, "#"+note) {
+				t.Errorf("lost #%s:\n%s", note, out)
+			}
+		}
+		if i := strings.Index(out, "ask Ada"); i > strings.Index(out, "new.db") {
+			t.Errorf("the comment moved to the new item:\n%s", out)
+		}
+		if f, err := Decode(b); err != nil || len(f.Connections) != 2 {
+			t.Errorf("got %+v, %v", f, err)
+		}
+	}
+}
+
+// A config or .env that is a link stays one, and the file behind it changes
+func TestWriteThroughLinks(t *testing.T) {
+	dir := t.TempDir()
+	for name, add := range map[string]func(string) error{
+		"dbman.yaml": func(p string) error { return Add(p, Connection{Name: "a", Type: SQLite, Path: "./a.db"}) },
+		".env":       func(p string) error { return AddEnv(p, "DB_PASSWORD", "x") },
+	} {
+		real, link := filepath.Join(dir, "shared-"+name), filepath.Join(dir, name)
+		if err := os.WriteFile(real, []byte("# shared\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if name == "dbman.yaml" {
+			_ = os.WriteFile(real, []byte("version: 1\n"), 0o644)
+		}
+		if err := os.Symlink(real, link); err != nil {
+			t.Skip(err)
+		}
+		before, _ := os.ReadFile(real)
+		if err := add(link); err != nil {
+			t.Fatal(err)
+		}
+		if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
+			t.Errorf("%s isn't a link any more: %v", name, err)
+		}
+		if after, _ := os.ReadFile(real); len(after) <= len(before) {
+			t.Errorf("%s: the file behind the link is unchanged", name)
+		}
 	}
 }

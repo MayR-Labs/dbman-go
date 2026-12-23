@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/schema/dbman.schema.json",
+  "title": "dbman config",
+  "description": "The databases a project uses (https://github.com/MayR-Labs/dbman-go). Commit it. Any text value of a connection may contain ${VAR} or ${VAR:-default}.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "connections"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1, "description": "The config format" },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 4050, "description": "Tried first; the next free port is used when it is busy" }
+      }
+    },
+    "envFiles": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Where variables come from besides your shell, relative to this file. Later files win. One that is missing is skipped. Default: .env and .env.local"
+    },
+    "snapshots": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The copies dbman makes of a SQLite database before each change",
+      "properties": {
+        "keep": { "type": "integer", "minimum": 0, "default": 20, "description": "Automatic copies kept for each database" },
+        "maxSizeMB": { "type": "integer", "minimum": 0, "default": 256, "description": "A larger database is changed without a copy; undo then works row by row" },
+        "maxTotalMB": { "type": "integer", "minimum": 0, "default": 2048, "description": "Disk space for the copies of every database together" },
+        "followBranch": { "type": "boolean", "default": false, "description": "When you switch Git branch, copy the data and offer the data that branch had. Nothing changes by itself" }
+      }
+    },
+    "migrations": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How structure changes made in dbman are written as migration files",
+      "properties": {
+        "dir": { "type": "string", "minLength": 1, "default": "migrations", "description": "A folder inside the project" },
+        "style": { "enum": ["sql", "goose", "golang-migrate", "laravel"], "default": "sql" }
+      }
+    },
+    "connections": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/connection" }
+    }
+  },
+  "definitions": {
+    "connection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$", "description": "What you call it in dbman" },
+        "type": { "enum": ["sqlite", "pgsql", "mysql"], "description": "mysql is for MariaDB too" },
+        "path": { "type": "string", "minLength": 1, "description": "sqlite: the file, relative to this one" },
+        "url": { "type": "string", "minLength": 1, "description": "pgsql and mysql: the address, best as ${DATABASE_URL}" },
+        "host": { "type": "string", "minLength": 1, "description": "pgsql and mysql: the server, instead of url" },
+        "port": { "type": ["string", "integer"], "description": "Default: 5432 for pgsql, 3306 for mysql" },
+        "database": { "type": "string", "minLength": 1 },
+        "user": { "type": "string" },
+        "password": { "type": "string", "description": "Best as ${VAR}, since this file is committed" },
+        "readOnly": { "type": "boolean", "default": false, "description": "Never allow changes" },
+        "production": { "type": "boolean", "default": false, "description": "Lock it until its name is typed, and never auto-sync" },
+        "private": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Columns to hide while you share your screen: table.column, or a column in any table"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "sqlite" } } },
+          "then": {
+            "required": ["path"],
+            "properties": { "url": false, "host": false, "port": false, "database": false, "user": false, "password": false }
+          },
+          "else": {
+            "properties": { "path": false },
+            "oneOf": [
+              { "required": ["url"], "properties": { "host": false, "port": false, "database": false, "user": false, "password": false } },
+              { "required": ["host", "database"], "properties": { "url": false } }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

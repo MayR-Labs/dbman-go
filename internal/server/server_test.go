@@ -122,7 +122,7 @@ func TestTokenEverywhere(t *testing.T) {
 	c := start(t)
 	paths := map[string][]string{
 		"GET":    {"/api/info", "/api/pulse", "/api/settings", "/api/config", "/api/dbs", "/api/found", "/api/queries", "/api/db/shop/schema", "/api/db/shop/table?name=a", "/api/db/shop/history", "/api/db/shop/recent", "/api/db/shop/migration", "/api/db/shop/history/1/back"},
-		"POST":   {"/api/dbs", "/api/dbs/test", "/api/files/find", "/api/files/upload", "/api/db/shop/create", "/api/db/live/unlock", "/api/db/live/lock", "/api/db/shop/rows", "/api/db/shop/cell", "/api/db/shop/linked", "/api/db/shop/plan", "/api/db/shop/save", "/api/db/shop/structure/plan", "/api/db/shop/structure", "/api/db/shop/query", "/api/db/shop/script", "/api/db/shop/explain", "/api/db/shop/snapshot", "/api/db/shop/history/1/back", "/api/db/shop/download", "/api/db/shop/import/file", "/api/db/shop/import/plan", "/api/db/shop/import", "/api/db/shop/migration"},
+		"POST":   {"/api/dbs", "/api/dbs/test", "/api/files/find", "/api/files/upload", "/api/db/shop/create", "/api/db/live/unlock", "/api/db/live/lock", "/api/db/shop/rows", "/api/db/shop/cell", "/api/db/shop/current", "/api/db/shop/linked", "/api/db/shop/plan", "/api/db/shop/save", "/api/db/shop/structure/plan", "/api/db/shop/structure", "/api/db/shop/query", "/api/db/shop/script", "/api/db/shop/explain", "/api/db/shop/snapshot", "/api/db/shop/history/1/back", "/api/db/shop/download", "/api/db/shop/import/file", "/api/db/shop/import/plan", "/api/db/shop/import", "/api/db/shop/migration"},
 		"PUT":    {"/api/settings", "/api/queries"},
 		"DELETE": {"/api/switched", "/api/queries/x.sql", "/api/db/shop", "/api/db/shop/recent", "/api/db/shop/history/1"},
 	}

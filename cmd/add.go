@@ -190,6 +190,9 @@ func movePassword(ws *workspace.Workspace, c *config.Connection) error {
 		warn("The password is written into the config file. Don't commit it.")
 		return nil
 	}
+	if c.SecretInDefault() {
+		return errors.New("the text after :- in a ${VARIABLE:-default} is a password here, and the config file is meant to be committed. Leave it out and set the variable in .env, or add --plain-password")
+	}
 	if !canPrompt() {
 		return fmt.Errorf("that puts the password in a file that is meant to be committed. Put it in .env as %s and write ${%s} instead, or add --plain-password", name, name)
 	}

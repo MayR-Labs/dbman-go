@@ -25,6 +25,8 @@ const (
 type Statement struct {
 	SQL    string `json:"sql"`
 	Masked string `json:"masked,omitempty"`
+
+	rows int64 // how many rows it has to add, when that is known
 }
 
 // Plan is what a change will do, for review before it runs
@@ -159,11 +161,21 @@ func (d *DB) change(ctx context.Context, o ChangeOptions, fkOff bool, build buil
 
 func (d *DB) changeLocked(ctx context.Context, o ChangeOptions, fkOff bool, build builder) (*Saved, error) {
 	if d.lite != nil && fkOff {
-		// this setting can't change inside a transaction
-		if _, err := d.lite.conn.ExecContext(ctx, "PRAGMA foreign_keys = 0"); err != nil {
+		// This setting can't change inside a transaction, and has to be put
+		// back whatever happens. So does the one a table's rebuild may use.
+		if d.lite.conn == nil {
+			return nil, ErrReadOnly
+		}
+		defer func() {
+			for _, q := range []string{"PRAGMA foreign_keys = 1", "PRAGMA legacy_alter_table = 0"} {
+				if _, err := d.lite.conn.ExecContext(context.Background(), q); err != nil {
+					d.lite.used = true // a new connection has the right settings
+				}
+			}
+		}()
+		if _, err := d.lite.conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = 0"); err != nil {
 			return nil, d.fail(ctx, err)
 		}
-		defer d.lite.conn.ExecContext(context.Background(), "PRAGMA foreign_keys = 1")
 	}
 	s, err := d.e.write(ctx)
 	if err != nil {
@@ -201,7 +213,7 @@ func (d *DB) changeLocked(ctx context.Context, o ChangeOptions, fkOff bool, buil
 		err = w.run(ctx, s, w)
 	} else {
 		for _, st := range w.Statements {
-			if _, err = s.exec(ctx, st.SQL); err != nil {
+			if err = runStatement(ctx, s, st); err != nil {
 				break
 			}
 		}
@@ -242,6 +254,14 @@ func (d *DB) changeLocked(ctx context.Context, o ChangeOptions, fkOff bool, buil
 		}
 	}
 	return &Saved{ID: entry.ID, What: w.What, SQL: w.recorded(), Undo: w.Undo, Reason: w.Reason, Warnings: w.Warnings}, nil
+}
+
+func runStatement(ctx context.Context, s session, st Statement) error {
+	r, err := s.exec(ctx, st.SQL)
+	if err == nil && st.rows > 0 && r.affected != st.rows {
+		return fmt.Errorf("the database added %d of %s: a rule of the table or a trigger turned the others away", r.affected, rowsText(st.rows))
+	}
+	return err
 }
 
 // copyNow copies the database for an entry
@@ -305,6 +325,7 @@ type prepared struct {
 	table  *Table
 	before []Value // the row now, with its rowid first when it has one
 	set    []setColumn
+	gone   bool // an earlier delete of the same save takes this row with it
 }
 
 type setColumn struct {
@@ -360,6 +381,20 @@ func (d *DB) edits(edits []Edit, private []string) builder {
 			}
 			return 0
 		})
+		for i := 0; i < len(w.t) && w.t[i].Kind == "delete"; { // each table's rows
+			j := i
+			var rows [][]Value
+			for ; j < len(w.t) && w.t[j].Kind == "delete" && w.t[j].table == w.t[i].table; j++ {
+				rows = append(rows, w.t[j].before[w.t[i].table.skip():])
+			}
+			if at, ok := w.t[i].table.childrenFirst(rows); ok {
+				old := slices.Clone(w.t[i:j])
+				for n, from := range at {
+					w.t[i+n] = old[from]
+				}
+			}
+			i = j
+		}
 		for i := range w.t {
 			st, err := d.editSQL(&w.t[i], private)
 			if err != nil {
@@ -590,6 +625,13 @@ func (d *DB) runEdits(ctx context.Context, s session, w *work) error {
 		t, sql := p.table, w.Statements[i].SQL
 		log := w.Undo == UndoRows
 		var before []Value
+		if p.gone {
+			if _, err := s.exec(ctx, sql); err != nil {
+				return err
+			}
+			ops = append(ops, byEdit[i]...)
+			continue
+		}
 		if log && p.Kind != "insert" {
 			var err error
 			if before, err = d.row(ctx, s, t, p.Key, true); err != nil {
@@ -605,13 +647,19 @@ func (d *DB) runEdits(ctx context.Context, s session, w *work) error {
 			if err != nil {
 				return err
 			}
+			if got == nil {
+				return notAdded(t)
+			}
 			key = &Key{Cols: got}
 		} else {
 			r, err := s.exec(ctx, sql)
 			if err != nil {
 				return err
 			}
-			if r.affected != 1 && p.Kind != "insert" {
+			if r.affected != 1 && p.Kind == "insert" {
+				return notAdded(t)
+			}
+			if r.affected != 1 {
 				return fmt.Errorf("%w: expected to change 1 row of %s, not %d", ErrConflict, t.Name, r.affected)
 			}
 			key = p.newKey(r)
@@ -652,6 +700,12 @@ func (d *DB) runEdits(ctx context.Context, s session, w *work) error {
 		}
 	}
 	return nil
+}
+
+// notAdded is for a new row that the database left out without an error, as a
+// trigger or a column with ON CONFLICT IGNORE can make it do
+func notAdded(t *Table) error {
+	return fmt.Errorf("the database didn't add a row to %s: a rule of the table or a trigger turned it away", t.Name)
 }
 
 func (t *Table) names() []string {

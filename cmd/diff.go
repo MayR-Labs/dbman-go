@@ -176,6 +176,12 @@ func printDiff(r *diff.Result, a, b string) {
 			info("    %s", t.Note)
 		}
 	}
+	for _, t := range r.Tables {
+		if t.Skipped {
+			warn("Not everything was compared, so they may differ in more than this.")
+			break
+		}
+	}
 	if r.Same {
 		success("%s and %s are the same", a, b)
 	}

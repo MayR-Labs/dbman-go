@@ -25,16 +25,15 @@ func (e Env) Get(name string) (string, bool) {
 	return v, ok
 }
 
-// LoadEnv reads the config's env files, relative to dir. Without envFiles it
-// reads .env when there is one. Later files win.
+// DefaultEnvFiles are read when the config names none
+var DefaultEnvFiles = []string{".env", ".env.local"}
+
+// LoadEnv reads the config's env files, relative to dir. Later files win. One
+// that isn't there is left out, because such files are often not committed.
 func (f *File) LoadEnv(dir string) (Env, error) {
-	var files []string
-	if f != nil {
+	files := DefaultEnvFiles
+	if f != nil && len(f.EnvFiles) > 0 {
 		files = f.EnvFiles
-	}
-	must := true
-	if len(files) == 0 {
-		files, must = []string{".env"}, false
 	}
 	env := Env{}
 	for _, name := range files {
@@ -43,7 +42,7 @@ func (f *File) LoadEnv(dir string) (Env, error) {
 			p = filepath.Join(dir, p)
 		}
 		data, err := os.ReadFile(p)
-		if errors.Is(err, os.ErrNotExist) && !must {
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -189,6 +188,43 @@ func (c Connection) Resolve(dir string, env Env) (Connection, error) {
 	return c, nil
 }
 
+// Place is the database a connection leads to, however it is written
+type Place struct {
+	Type, Host, Port, Database string
+	User                       string
+}
+
+// Place describes a resolved server connection. ok is false when its URL can't
+// be read.
+func (c Connection) Place() (p Place, ok bool) {
+	p = Place{Type: c.Type, Host: c.Host, Port: c.Port, Database: c.Database, User: c.User}
+	if c.URL != "" {
+		u, err := url.Parse(c.URL)
+		if err != nil {
+			return p, false
+		}
+		p.Host, p.Port, p.Database, p.User = u.Hostname(), u.Port(), strings.TrimPrefix(u.Path, "/"), u.User.Username()
+		q := u.Query() // PostgreSQL takes these as options too
+		for _, o := range []struct {
+			name string
+			to   *string
+		}{{"host", &p.Host}, {"port", &p.Port}, {"dbname", &p.Database}, {"database", &p.Database}, {"user", &p.User}} {
+			if v := q.Get(o.name); v != "" && c.Type == PgSQL {
+				*o.to = v
+			}
+		}
+	}
+	p.Host = strings.ToLower(p.Host)
+	switch p.Host {
+	case "", "127.0.0.1", "::1":
+		p.Host = "localhost"
+	}
+	if p.Port == "" {
+		p.Port = map[string]string{PgSQL: "5432", MySQL: "3306"}[c.Type]
+	}
+	return p, true
+}
+
 // Display describes where a connection points, without its password. It is
 // safe to call before and after Resolve.
 func (c Connection) Display() string {
@@ -207,45 +243,115 @@ func (c Connection) Display() string {
 
 var onlyVariable = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
 
+// address is a database URL in pieces, as written
+type address struct {
+	scheme, user, password string
+	hasPassword            bool
+	place                  string // host and path
+	options                string // what follows the ?
+	odd                    bool   // the password holds characters that belong in no URL
+}
+
+var urlOptions = regexp.MustCompile(`^[A-Za-z0-9_.-]+=[^&]*(&[A-Za-z0-9_.-]+=[^&]*)*$`)
+
+// splitURL finds the parts of a database URL. Passwords are often pasted in
+// without escaping their / ? # or @, and must be found all the same.
+func splitURL(s string) (a address, ok bool) {
+	var rest string
+	if a.scheme, rest, ok = strings.Cut(s, "://"); !ok {
+		return a, false
+	}
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 {
+		end = len(rest)
+	}
+	at := strings.LastIndexByte(rest[:end], '@')
+	if tail := rest[end:]; strings.Contains(tail, "@") {
+		path, options, _ := strings.Cut(tail, "?")
+		if strings.ContainsAny(path, "@#") || !urlOptions.MatchString(options) {
+			at, a.odd = strings.LastIndexByte(rest, '@'), true
+		}
+	}
+	if at >= 0 {
+		a.user, a.password, a.hasPassword = strings.Cut(rest[:at], ":")
+		rest = rest[at+1:]
+	}
+	a.place, a.options, _ = strings.Cut(rest, "?")
+	return a, true
+}
+
+// OddURL reports a URL whose password holds characters that end it early, so
+// that a part of the password would be taken for the server's name or port
+func OddURL(s string) bool {
+	a, ok := splitURL(s)
+	return ok && a.odd
+}
+
 // RedactURL describes a database URL without its password or options, which
 // can also hold secrets. What it can't read, it doesn't show.
 func RedactURL(s string) string {
 	if onlyVariable.MatchString(s) {
 		return s
 	}
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		scheme, rest, ok := strings.Cut(s, "://")
-		if !ok {
-			return "(a connection string)"
-		}
-		if i := strings.LastIndexByte(rest, '@'); i >= 0 {
-			rest = rest[i+1:]
-		} else {
-			return scheme + "://…"
-		}
-		rest, _, _ = strings.Cut(rest, "?")
-		return scheme + "://" + rest
+	a, ok := splitURL(s)
+	if !ok {
+		return "(a connection string)"
 	}
-	u.RawQuery, u.Fragment = "", ""
-	if u.User != nil {
-		u.User = url.User(u.User.Username())
+	place, _, _ := strings.Cut(a.place, "#")
+	if a.odd || a.user == "" {
+		if _, err := url.Parse(s); err != nil && a.user == "" {
+			return a.scheme + "://…"
+		}
+		return a.scheme + "://" + place
 	}
-	return u.String()
+	return a.scheme + "://" + a.user + "@" + place
 }
+
+// isPlain reports whether a password holds any text that isn't a variable. A
+// variable's default is text too.
+func isPlain(password string) bool {
+	return variable.ReplaceAllStringFunc(password, func(m string) string {
+		if g := variable.FindStringSubmatch(m); g[1] != "" {
+			return g[3]
+		}
+		return m
+	}) != ""
+}
+
+var passwordOption = regexp.MustCompile(`(?i)((?:^|[?&])[a-z_.-]*(?:password|passwd|pwd|secret|token)=)([^&#]*)`)
 
 // HasPlainSecret reports a password written into the file itself
 func (c Connection) HasPlainSecret() bool {
-	if c.Password != "" && !strings.Contains(c.Password, "${") {
+	if isPlain(c.Password) {
 		return true
 	}
-	if _, rest, ok := strings.Cut(c.URL, "://"); ok {
-		if i := strings.LastIndexByte(rest, '@'); i >= 0 {
-			_, pw, ok := strings.Cut(rest[:i], ":")
-			return ok && pw != "" && !strings.Contains(pw, "${")
+	a, ok := splitURL(c.URL)
+	if !ok {
+		return false
+	}
+	for _, m := range passwordOption.FindAllStringSubmatch(a.options, -1) {
+		if isPlain(m[2]) {
+			return true
 		}
 	}
-	return false
+	return isPlain(a.password)
+}
+
+// SecretInDefault reports a password that is only written as a variable's
+// default, as in ${DB_PASSWORD:-secret}
+func (c Connection) SecretInDefault() bool {
+	if !c.HasPlainSecret() {
+		return false
+	}
+	for _, p := range []*string{&c.URL, &c.Password} {
+		*p = variable.ReplaceAllStringFunc(*p, func(m string) string {
+			if g := variable.FindStringSubmatch(m); g[2] != "" {
+				return "${" + g[1] + "}"
+			}
+			return m
+		})
+	}
+	return !c.HasPlainSecret()
 }
 
 // TakePassword returns the password written in the connection and puts another
@@ -256,20 +362,25 @@ func (c *Connection) TakePassword(instead string) string {
 		c.Password = instead
 		return pw
 	}
-	scheme, rest, _ := strings.Cut(c.URL, "://")
-	at := strings.LastIndexByte(rest, '@')
-	if at < 0 {
-		return ""
+	a, _ := splitURL(c.URL)
+	if isPlain(a.password) {
+		before := len(a.scheme) + len("://") + len(a.user) + len(":")
+		c.URL = c.URL[:before] + instead + c.URL[before+len(a.password):]
+		return a.password
 	}
-	user, pw, _ := strings.Cut(rest[:at], ":")
-	c.URL = scheme + "://" + user + ":" + instead + rest[at:]
-	return pw
+	if m := passwordOption.FindStringSubmatchIndex(c.URL); m != nil {
+		pw := c.URL[m[4]:m[5]]
+		c.URL = c.URL[:m[4]] + instead + c.URL[m[5]:]
+		return pw
+	}
+	return ""
 }
 
 var plainValue = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=-]+$`)
 
 // AddEnv adds a variable to the end of a .env file, making the file if needed
 func AddEnv(path, name, value string) error {
+	path = behindLink(path)
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -319,7 +430,7 @@ func RedactText(data []byte, f *File) string {
 		return true
 	}
 	if f == nil {
-		return s
+		f = &File{}
 	}
 	for _, c := range f.Connections {
 		if !c.HasPlainSecret() {
@@ -335,5 +446,32 @@ func RedactText(data []byte, f *File) string {
 			return "(hidden, because it holds a password)"
 		}
 	}
-	return s
+	// examples and old values in comments
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		at := strings.IndexByte(l, '#')
+		if at < 0 {
+			continue
+		}
+		note := commentURL.ReplaceAllStringFunc(l[at:], func(m string) string {
+			if (Connection{URL: m}).HasPlainSecret() {
+				return RedactURL(m)
+			}
+			return m
+		})
+		note = commentPassword.ReplaceAllStringFunc(note, func(m string) string {
+			g := commentPassword.FindStringSubmatch(m)
+			if isPlain(strings.Trim(g[2], `"'`)) {
+				return g[1] + "••••"
+			}
+			return m
+		})
+		lines[i] = l[:at] + note
+	}
+	return strings.Join(lines, "\n")
 }
+
+var (
+	commentURL      = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://\S+`)
+	commentPassword = regexp.MustCompile(`(?i)(\bpass(?:word|wd)?:\s*)(\S+)`)
+)

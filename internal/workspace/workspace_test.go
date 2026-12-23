@@ -244,3 +244,83 @@ func TestFollowBranch(t *testing.T) {
 		t.Errorf("it isn't opt-in: %+v", s)
 	}
 }
+
+// Opening a database by its path or address keeps what the config says of it
+func TestSameDatabase(t *testing.T) {
+	const live = "version: 1\nconnections:\n  - name: live\n    type: sqlite\n    path: ./data/live.sqlite\n    production: true\n  - name: dev\n    type: sqlite\n    path: ./dev.sqlite\n" +
+		"  - name: server\n    type: pgsql\n    url: postgres://me:pw@localhost:5432/shop\n    production: true\n    private: [a.b]\n"
+	w := project(t, live)
+	write(t, filepath.Join(w.Dir, "data", "live.sqlite"), "")
+	if err := os.Symlink(filepath.Join(w.Dir, "data", "live.sqlite"), filepath.Join(w.Dir, "link.sqlite")); err != nil {
+		t.Log("no links here:", err)
+	} else if n := w.AddTemp(config.Connection{Type: config.SQLite, Path: "link.sqlite"}, false); n != "live" {
+		t.Errorf("a link to it became %q", n)
+	}
+	if n := w.AddTemp(config.Connection{Type: config.SQLite, Path: filepath.Join(w.Dir, "data", "live.sqlite")}, false); n != "live" || !w.Production(n) {
+		t.Errorf("got %q", n)
+	}
+	for url, want := range map[string]string{
+		"postgres://me:pw@127.0.0.1/shop":           "server",
+		"postgresql:///shop?host=localhost&user=me": "server",
+	} {
+		if n := w.AddTemp(config.Connection{Type: config.PgSQL, URL: url}, false); n != want {
+			t.Errorf("%s became %q", url, n)
+		}
+	}
+	n := w.AddTemp(config.Connection{Type: config.PgSQL, Host: "localhost", Database: "shop", User: "admin"}, false)
+	c, err := w.Connection(n)
+	if err != nil || n == "server" || !c.Production || len(c.Private) != 1 {
+		t.Errorf("as another user: %q %+v", n, c)
+	}
+	n = w.AddTemp(config.Connection{Type: config.PgSQL, URL: "postgres://me:pw@localhost:5433/shop"}, false)
+	if c, _ = w.Connection(n); n == "server" || c.Production {
+		t.Errorf("another port: %q %+v", n, c)
+	}
+
+	// --read-only counts for a configured database too, also after a reload
+	if n := w.AddTemp(config.Connection{Type: config.SQLite, Path: "dev.sqlite", ReadOnly: true}, false); n != "dev" || !errors.Is(w.Writable("dev"), db.ErrReadOnly) {
+		t.Errorf("got %q, %v", n, w.Writable("dev"))
+	}
+	write(t, w.Path(), live+"# edited\n")
+	_ = os.Chtimes(w.Path(), time.Now(), time.Now().Add(time.Second))
+	if err := w.Reload(); err != nil || !errors.Is(w.Writable("dev"), db.ErrReadOnly) {
+		t.Errorf("after a reload: %v, %v", err, w.Writable("dev"))
+	}
+}
+
+// What a run was started with stays that way when the config file changes
+func TestKeepAcrossReloads(t *testing.T) {
+	const conf = "version: 1\nconnections:\n  - name: app\n    type: sqlite\n    path: ./app.sqlite\n  - name: ro\n    type: sqlite\n    path: ./ro.sqlite\n    production: true\n"
+	edit := func(w *Workspace, s string, n int) {
+		write(t, w.Path(), s)
+		_ = os.Chtimes(w.Path(), time.Now(), time.Now().Add(time.Duration(n)*time.Second))
+		if err := w.Reload(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := project(t, conf)
+	if err := w.Keep([]string{"ro"}); err != nil {
+		t.Fatal(err)
+	}
+	edit(w, conf+"# a comment\n", 1)
+	if got := strings.Join(w.Names(), " "); got != "ro" {
+		t.Errorf("got %s", got)
+	}
+	// one that isn't part of this run still counts when it is opened by path
+	if n := w.AddTemp(config.Connection{Type: config.SQLite, Path: "app.sqlite"}, false); n != "app" || strings.Join(w.Names(), " ") != "ro app" {
+		t.Errorf("got %q, %v", n, w.Names())
+	}
+	if err := w.Save(config.Connection{Name: "new", Type: config.SQLite, Path: "new.sqlite"}); err != nil || len(w.Names()) != 3 {
+		t.Errorf("a database saved later: %v, %v", err, w.Names())
+	}
+
+	w = project(t, conf)
+	n := w.AddTemp(config.Connection{Type: config.SQLite, Path: "scratch/app.sqlite"}, true)
+	if err := w.Keep([]string{n}); err != nil || n == "app" {
+		t.Fatalf("got %q, %v", n, err)
+	}
+	edit(w, conf+"  - name: "+n+"\n    type: sqlite\n    path: ./other.sqlite\n", 1)
+	if c, _ := w.Connection(n); c.Path != "scratch/app.sqlite" || len(w.Names()) != 1 {
+		t.Errorf("the open database became %+v, %v", c, w.Names())
+	}
+}

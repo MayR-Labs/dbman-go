@@ -67,3 +67,37 @@ func TestOpenFilesAreNotRead(t *testing.T) {
 		t.Errorf("listed %d", n)
 	}
 }
+
+// What is found only opens when the config reads the file its variable is in
+func TestNeedsEnvFiles(t *testing.T) {
+	for _, c := range []struct {
+		file string
+		want string
+	}{{".env", ""}, {".env.local", ""}, {".env.development", ".env.development"}} {
+		dir := t.TempDir()
+		put(t, dir, c.file, "DATABASE_URL=postgres://me@localhost:5432/blog\n")
+		found := Project(dir, nil)
+		if len(found) != 1 {
+			t.Fatalf("%s: found %+v", c.file, found)
+		}
+		names := NeedsEnvFiles(dir, found)
+		if strings.Join(names, ",") != c.want {
+			t.Errorf("%s: %v", c.file, names)
+		}
+		data, err := config.Starter(4050, false, names, []config.Connection{found[0].Connection})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := config.Decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		env, err := f.LoadEnv(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err := f.Connections[0].Resolve(dir, env); err != nil || r.URL != "postgres://me@localhost:5432/blog" {
+			t.Errorf("%s: %+v, %v", c.file, r, err)
+		}
+	}
+}

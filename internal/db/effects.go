@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -29,7 +30,9 @@ const (
 // to linked rows by itself is easy to miss, so it is said in the review, and
 // undo needs those rows as well.
 func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error {
-	seen := map[string]bool{}
+	gone := map[string]bool{}     // rows that are deleted by now
+	chosen := map[string]int{}    // the edit that deletes a row by itself
+	state := map[string][]Value{} // rows as they are by now, when a link was cleared
 	deleted, cleared := map[string]int{}, map[string]int{}
 	total := 0
 	type link struct{ table, id string }
@@ -37,7 +40,7 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	id := func(t *Table, k *Key) string { return t.Name + "\x00" + string(raw(k)) }
 	for i := range w.t {
 		if w.t[i].Kind == "delete" {
-			seen[id(w.t[i].table, w.t[i].Key)] = true
+			chosen[id(w.t[i].table, w.t[i].Key)] = i
 		}
 	}
 	var follow func(edit int, t *Table, row []Value, depth int) error
@@ -75,20 +78,31 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 				if k == nil {
 					w.noUndo("rows of " + in.from.Name + " change too, and that table has no primary key")
 				}
-				if k != nil && seen[id(in.from, k)] {
-					continue
+				row, own := r[in.from.skip():], -1
+				if k != nil {
+					if gone[id(in.from, k)] {
+						continue
+					}
+					if now := state[id(in.from, k)]; now != nil {
+						row = now
+					}
+					if n, ok := chosen[id(in.from, k)]; ok {
+						own = n
+					}
 				}
 				if total++; total > maxCascadeRows {
 					w.noUndo("too many linked rows change with it")
 					return nil
 				}
 				if action != "CASCADE" {
-					cleared[in.from.Name]++
+					if own < 0 {
+						cleared[in.from.Name]++
+					}
 					if action == "SET DEFAULT" {
 						w.noUndo("linked rows of " + in.from.Name + " are set to their default")
 						continue
 					}
-					op := rowOp{Table: in.from.Name, Kind: "update", Key: k, Cols: in.from.names(), Before: r[in.from.skip():], edit: edit}
+					op := rowOp{Table: in.from.Name, Kind: "update", Key: k, Cols: in.from.names(), Before: row, edit: edit}
 					op.After = append([]Value{}, op.Before...)
 					for j, name := range op.Cols {
 						for _, c := range in.fk.Columns {
@@ -97,19 +111,26 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 							}
 						}
 					}
+					if k != nil {
+						state[id(in.from, k)] = op.After
+					}
 					w.addOp(op)
 					continue
 				}
 				if k != nil {
-					seen[id(in.from, k)] = true
+					gone[id(in.from, k)] = true
 				}
-				deleted[in.from.Name]++
+				if own >= 0 {
+					w.t[own].gone = true
+				} else {
+					deleted[in.from.Name]++
+				}
 				if depth < 50 {
 					if err := follow(edit, in.from, r, depth+1); err != nil {
 						return err
 					}
 				}
-				w.addOp(rowOp{Table: in.from.Name, Kind: "delete", Key: k, Cols: in.from.names(), Before: r[in.from.skip():], edit: edit})
+				w.addOp(rowOp{Table: in.from.Name, Kind: "delete", Key: k, Cols: in.from.names(), Before: row, edit: edit})
 			}
 		}
 		return nil
@@ -121,6 +142,9 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 		}
 		switch p.Kind {
 		case "insert":
+			if replaces(p.table) {
+				w.noUndo("a new row of " + p.table.Name + " may take the place of another one (ON CONFLICT REPLACE)")
+			}
 			if p.table.rowid == "" && d.Type() != "pgsql" { // PostgreSQL says what key it gave
 				for _, k := range p.table.key {
 					if v := p.value(k); (v == nil || v.T == Null) && !p.table.Column(k).Auto {
@@ -129,10 +153,17 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 				}
 			}
 		case "delete":
+			if p.gone {
+				continue
+			}
+			gone[id(p.table, p.Key)] = true
 			if err := follow(i, p.table, p.before, 0); err != nil {
 				return err
 			}
 		case "update":
+			if replaces(p.table) {
+				w.noUndo("a change to " + p.table.Name + " may remove another row (ON CONFLICT REPLACE)")
+			}
 			for _, in := range sc.incoming(p.table) {
 				a := strings.ToUpper(in.fk.OnUpdate)
 				if a != "SET NULL" && a != "SET DEFAULT" {
@@ -153,7 +184,7 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	}
 	still := map[string]int{}
 	for l := range kept {
-		if !seen[l.id] {
+		if !gone[l.id] {
 			still[l.table]++
 		}
 	}
@@ -169,11 +200,38 @@ func (d *DB) effects(ctx context.Context, s session, sc *Schema, w *work) error 
 	for _, name := range sorted(cleared) {
 		w.warn("This also clears the link in %s of %s.", rowsText(int64(cleared[name])), name)
 	}
+	if w.Undo == UndoRows && len(deleted)+len(chosen) > 0 {
+		// the order runEdits will keep them in
+		var ops []rowOp
+		next := 0
+		for i := range w.t {
+			for ; next < len(w.ops) && w.ops[next].edit == i; next++ {
+				ops = append(ops, w.ops[next])
+			}
+			if p := &w.t[i]; p.Kind == "delete" && !p.gone {
+				row := state[id(p.table, p.Key)]
+				if row == nil {
+					row = p.before[p.table.skip():]
+				}
+				ops = append(ops, rowOp{Table: p.table.Name, Kind: "delete", Before: row})
+			}
+		}
+		if !sc.restorable(ops) {
+			w.noUndo("the rows it deletes point to each other in a circle")
+		}
+	}
 	if len(w.t)+len(w.ops) > maxLogRows {
 		w.noUndo(fmt.Sprintf("it changes more than %d rows", maxLogRows))
 	}
 	return nil
 }
+
+// replaces reports a SQLite table where writing one row can remove another
+func replaces(t *Table) bool {
+	return t.rel == "" && t.schema == "" && conflictReplace.MatchString(t.SQL)
+}
+
+var conflictReplace = regexp.MustCompile(`(?i)\bON\s+CONFLICT\s+REPLACE\b`)
 
 func (w *work) addOp(op rowOp) {
 	if w.Undo == UndoRows {

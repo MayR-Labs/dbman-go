@@ -184,6 +184,8 @@ func TestAdd(t *testing.T) {
 		t.Errorf("the password is shown:\n%s", out)
 	}
 	c.fails("${D_PASSWORD}", "add", "d", "--type", "mysql", "--host", "h", "--database", "d", "--password", "hunter2")
+	c.fails("${D_PASSWORD}", "add", "d", "--url", "postgres://me@127.0.0.1:1/d?password=hunter2")
+	c.fails("after :-", "add", "d", "--url", "postgres://me:${PW:-hunter2}@127.0.0.1:1/d")
 	if strings.Contains(c.read("dbman.yaml"), "hunter2") {
 		t.Error("a refused password was written")
 	}

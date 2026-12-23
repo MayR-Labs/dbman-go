@@ -97,7 +97,8 @@ export function AddDialog({ over }) {
     if (c.production) b.production = true
     return b
   }
-  const plain = !lite && (way === 'url' ? /:\/\/[^/@:]*:(?!\$\{)[^@]+@/.test(c.url) : c.password && !c.password.includes('${'))
+  const typed = (t) => t.replace(/\$\{\w+(?::-([^}]*))?\}/g, (_, or) => or || '') // a variable's default is text in the file too
+  const plain = !lite && (way === 'url' ? /:\/\/[^@/]*:[^@]+@|[?&]\w*(password|passwd|pwd)=[^&#]/i.test(typed(c.url)) : typed(c.password) !== '')
   const test = async () => {
     setBusy('test')
     setError(null)

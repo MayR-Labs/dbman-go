@@ -117,14 +117,31 @@ func Save(root, old, name, sql string) (Query, error) {
 		return Query{}, fmt.Errorf("%q isn't a saved query", old)
 	}
 	dir := filepath.Join(root, Dir)
+	if old != "" { // a file that someone named by hand keeps that name
+		if b, err := os.ReadFile(filepath.Join(dir, old)); err == nil && parse(old, string(b)).Name == name {
+			file = old
+		}
+	}
 	path := filepath.Join(dir, file)
-	if file != old && utils.FileExists(path) {
-		return Query{}, ErrExists
+	if a, err := os.Stat(path); err == nil && file != old {
+		b, err := os.Stat(filepath.Join(dir, old))
+		if old == "" || err != nil || !os.SameFile(a, b) {
+			return Query{}, ErrExists
+		}
+		// only capitals changed, and this disk doesn't tell those apart
+		if err := os.Rename(filepath.Join(dir, old), path); err != nil {
+			return Query{}, err
+		}
+		old = file
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Query{}, err
 	}
-	if err := utils.WriteFileAtomic(path, []byte("-- "+name+"\n"+strings.TrimSpace(sql)+"\n"), 0o644); err != nil {
+	text := strings.TrimSpace(sql) + "\n"
+	if fileFor(name) == file { // otherwise the name comes from the file's
+		text = "-- " + name + "\n" + text
+	}
+	if err := utils.WriteFileAtomic(path, []byte(text), 0o644); err != nil {
 		return Query{}, err
 	}
 	if old != "" && old != file {

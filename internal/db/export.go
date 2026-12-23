@@ -54,13 +54,22 @@ func (d *DB) Export(ctx context.Context, w io.Writer, q RowsQuery, format string
 
 func csvWriter(out io.Writer, names []string) (func([]Value) error, func() error) {
 	cw := csv.NewWriter(out)
-	_ = cw.Write(names)
 	rec := make([]string, len(names))
+	write := func() error {
+		if len(rec) == 1 && rec[0] == "" { // an empty line would read as no row
+			cw.Flush()
+			_, err := io.WriteString(out, "\"\"\n")
+			return err
+		}
+		return cw.Write(rec)
+	}
+	copy(rec, names)
+	_ = write()
 	return func(v []Value) error {
 			for i := range v {
 				rec[i] = v[i].Plain()
 			}
-			return cw.Write(rec)
+			return write()
 		}, func() error {
 			cw.Flush()
 			return cw.Error()

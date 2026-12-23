@@ -65,14 +65,20 @@ func chain(entries []*state.Entry, head int64) []int64 {
 
 // History lists what was done to this database, newest first
 func (d *DB) History() ([]Item, error) {
+	items, _, err := d.history()
+	return items, err
+}
+
+// history also returns the newest change that still applies
+func (d *DB) history() ([]Item, int64, error) {
 	if d.o.Store == nil {
-		return nil, errNoHistory
-	}
-	entries, err := d.o.Store.Entries(d.id)
-	if err != nil {
-		return nil, err
+		return nil, 0, errNoHistory
 	}
 	head := d.o.Store.Head(d.id)
+	entries, err := d.o.Store.Entries(d.id)
+	if err != nil {
+		return nil, 0, err
+	}
 	active := chain(entries, head)
 	by := map[int64]*state.Entry{}
 	for _, e := range entries {
@@ -119,7 +125,7 @@ func (d *DB) History() ([]Item, error) {
 		}
 		out = append(out, it)
 	}
-	return out, nil
+	return out, head, nil
 }
 
 // Snapshot copies the database now, until someone deletes the copy
@@ -175,16 +181,6 @@ func (d *DB) DeleteEntry(id int64) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	e, err := d.o.Store.Entry(d.id, id)
-	if err != nil {
-		return err
-	}
-	if e.ID == d.o.Store.Head(d.id) {
-		// keep the chain whole
-		if err := d.o.Store.SetHead(d.id, e.Parent); err != nil {
-			return err
-		}
-	}
 	return d.o.Store.Delete(d.id, id)
 }
 
@@ -206,20 +202,21 @@ func (d *DB) LastChange() int64 {
 	return d.o.Store.Head(d.id)
 }
 
-func (d *DB) item(id int64) (Item, []Item, error) {
-	items, err := d.History()
+// item finds an entry to go back to, and returns the whole history and its head
+func (d *DB) item(id int64) (Item, []Item, int64, error) {
+	items, head, err := d.history()
 	if err != nil {
-		return Item{}, nil, err
+		return Item{}, nil, 0, err
 	}
 	for _, it := range items {
 		if it.ID == id {
 			if !it.Can {
-				return it, nil, fmt.Errorf("can't go back to before “%s”: %s", it.What, it.Why)
+				return it, nil, 0, fmt.Errorf("can't go back to before “%s”: %s", it.What, it.Why)
 			}
-			return it, items, nil
+			return it, items, head, nil
 		}
 	}
-	return Item{}, nil, state.ErrNoEntry
+	return Item{}, nil, 0, state.ErrNoEntry
 }
 
 func undoes(it Item, items []Item) []string {
@@ -242,7 +239,7 @@ func (d *DB) PlanBack(ctx context.Context, id int64) (*BackPlan, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.notice(ctx)
-	it, items, err := d.item(id)
+	it, items, _, err := d.item(id)
 	if err != nil {
 		return nil, err
 	}
@@ -274,27 +271,15 @@ func (d *DB) Back(ctx context.Context, id int64, force bool) (*Saved, error) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.notice(ctx)
-	it, items, err := d.item(id)
+	it, _, _, err := d.item(id)
 	if err != nil {
 		return nil, err
 	}
-	back := &state.Entry{DB: d.id, Kind: state.Back, Branch: d.branch()}
-	switch it.Kind {
-	case state.Change:
-		back.What = "Undid: " + it.What
-		if n := len(undoes(it, items)); n > 1 {
-			back.What = fmt.Sprintf("Undid %d changes, back to before: %s", n, it.What)
-		}
-	case state.Back:
-		back.What = "Reversed: " + it.What
-	default:
-		back.What = "Went back to: " + it.What
-	}
+	var back *state.Entry
 	if it.Copy {
-		err = d.backByCopy(ctx, it, back, force)
+		back, err = d.backByCopy(ctx, id, force)
 	} else {
-		err = d.backRows(ctx, it, items, back)
+		back, err = d.backRows(ctx, id)
 	}
 	if err != nil {
 		return nil, d.fail(ctx, err)
@@ -309,72 +294,96 @@ func (d *DB) Back(ctx context.Context, id int64, force bool) (*Saved, error) {
 	return out, nil
 }
 
-func (d *DB) backByCopy(ctx context.Context, it Item, back *state.Entry, force bool) error {
+// backEntry is what history says of going back to before it
+func (d *DB) backEntry(it Item, items []Item) *state.Entry {
+	back := &state.Entry{DB: d.id, Kind: state.Back, Branch: d.branch()}
+	switch it.Kind {
+	case state.Change:
+		back.What = "Undid: " + it.What
+		if n := len(undoes(it, items)); n > 1 {
+			back.What = fmt.Sprintf("Undid %d changes, back to before: %s", n, it.What)
+		}
+	case state.Back:
+		back.What = "Reversed: " + it.What
+	default:
+		back.What = "Went back to: " + it.What
+	}
+	return back
+}
+
+func (d *DB) backByCopy(ctx context.Context, id int64, force bool) (*state.Entry, error) {
 	ctx = context.WithoutCancel(ctx) // half a restore helps nobody
 	for try := 0; ; try++ {
 		// Hold the write lock while copying the current state, so nothing
-		// written before that moment is missed.
+		// written before that moment is missed. The history is read under it
+		// too, since another dbman may be adding to it.
 		s, err := d.e.write(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		d.notice(ctx)
-		if !force && d.othersSince(it.At) == othersYes {
-			s.rollback()
-			return ErrOthersWrote
+		it, items, head, err := d.item(id)
+		if err == nil && !force && d.othersSince(it.At) == othersYes {
+			err = ErrOthersWrote
 		}
+		if err != nil {
+			s.rollback()
+			return nil, err
+		}
+		back := d.backEntry(it, items)
 		back.File, back.Size, err = d.copyNow(ctx)
+		stamp := d.lite.settled()
 		s.rollback()
 		if err != nil {
-			return fmt.Errorf("couldn't copy the current state first, so nothing was changed: %w", err)
+			return nil, fmt.Errorf("couldn't copy the current state first, so nothing was changed: %w", err)
 		}
-		// SQLite can't restore inside a transaction. If someone wrote in the
-		// moment since the lock was released, start again with a new copy.
-		if d.lite.othersWrote(ctx) {
-			d.external = now()
-			d.quiet = d.external
-			os.Remove(back.File)
-			if try < 5 {
-				continue
-			}
-			return errors.New("another program keeps writing to this database: stop it first")
+		// SQLite can't restore inside a transaction, so the lock is let go for
+		// a moment. If someone writes in it, start again with a new copy.
+		err = d.lite.restoreFrom(ctx, it.File, stamp, func() error {
+			return d.o.Store.AddBack(back, d.Conn.Display(), head, it.Parent)
+		})
+		if err == nil {
+			return back, nil
 		}
-		break
+		if back.ID != 0 {
+			d.o.Store.Cancel(back)
+		}
+		os.Remove(back.File) // if it wasn't recorded
+		if try == 5 || !errors.Is(err, errMoved) && !errors.Is(err, state.ErrMoved) {
+			return nil, err
+		}
 	}
-	if err := d.o.Store.Add(back, d.Conn.Display()); err != nil {
-		os.Remove(back.File)
-		return err
-	}
-	if err := d.lite.restoreFrom(ctx, it.File); err != nil {
-		d.o.Store.Cancel(back)
-		return err
-	}
-	return d.o.Store.SetHead(d.id, it.Parent)
 }
 
-func (d *DB) backRows(ctx context.Context, it Item, items []Item, back *state.Entry) error {
+func (d *DB) backRows(ctx context.Context, id int64) (*state.Entry, error) {
 	s, err := d.e.write(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer s.rollback()
-	sql, ops, head, err := d.backByRows(ctx, s, it, items)
+	d.notice(ctx)
+	it, items, head, err := d.item(id)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	back := d.backEntry(it, items)
+	sql, ops, to, err := d.backByRows(ctx, s, it, items)
+	if err != nil {
+		return nil, err
 	}
 	back.SQL = sql
-	if back.Log, err = json.Marshal(rowLog{Ops: ops, Head: head}); err != nil {
-		return err
+	if back.Log, err = json.Marshal(rowLog{Ops: ops, Head: to}); err != nil {
+		return nil, err
 	}
-	if err := d.o.Store.Add(back, d.Conn.Display()); err != nil {
-		return err
+	if err := d.o.Store.AddBack(back, d.Conn.Display(), head, to); err != nil {
+		return nil, err
 	}
 	if err := s.commit(context.WithoutCancel(ctx)); err != nil {
 		s.rollback()
 		d.o.Store.Cancel(back)
-		return err
+		return nil, err
 	}
-	return d.o.Store.SetHead(d.id, head)
+	return back, nil
 }
 
 // backByRows writes earlier values back, newest change first. It returns the
@@ -383,6 +392,11 @@ func (d *DB) backByRows(ctx context.Context, s session, it Item, items []Item) (
 	sc, err := d.schema(ctx, s)
 	if err != nil {
 		return nil, nil, 0, err
+	}
+	if u, ok := s.(interface{ undoing(context.Context) error }); ok {
+		if err := u.undoing(ctx); err != nil {
+			return nil, nil, 0, err
+		}
 	}
 	sql = []string{}
 	for _, o := range items {

@@ -93,7 +93,8 @@ export function Tabs() {
 export function Banners() {
   const d = dbOf(), why = d && locked(), here = d && S.view !== 'databases' && S.view !== 'settings'
   return html`<div class="banners">
-    ${S.offline && html`<div class="guard plain" role="alert"><${Icon} name="alert" />dbman isn’t running<span>Start it again in the terminal, then open the link it prints. Your unsaved changes stay on this page.</span></div>`}
+    ${S.signedOut && html`<div class="guard plain" role="alert"><${Icon} name="alert" />dbman was started again<span>Paste the new link it printed over this page’s address to go on here. ${Object.keys(S.pending).some(countChanges) ? 'Your unsaved changes are still on this page.' : ''}</span></div>`}
+    ${S.offline && !S.signedOut && html`<div class="guard plain" role="alert"><${Icon} name="alert" />dbman isn’t running<span>Start it again in the terminal, then paste the link it prints over this page’s address. Your unsaved changes stay on this page.</span></div>`}
     ${S.info.configError && html`<div class="guard plain" role="alert"><${Icon} name="alert" />${S.info.config || 'dbman.yaml'} has a problem<span>${S.info.configError}. The last version that worked is in use.</span></div>`}
     ${here && d.production && !d.readOnly && html`<div class="guard"><${Icon} name="lock" />Production database<span>${why ? 'Read-only until you unlock it.' : `Unlocked until ${clock(d.unlocked)}. Every change needs a review.`}</span><button type="button" onClick=${() => (why ? open('unlock', { db: d.name }) : lockAgain(d.name))}>${why ? 'Unlock editing' : 'Lock again'}</button></div>`}
     ${here && d.readOnly && html`<div class=${cx('guard', !d.production && 'calm')}><${Icon} name="lock" />${d.production ? 'Production database' : 'Read-only database'}<span>${S.info.config || 'dbman.yaml'} sets readOnly for ${d.name}, so nothing can be changed here.</span></div>`}

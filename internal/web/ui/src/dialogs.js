@@ -1,12 +1,12 @@
 // Dialogs about rows: details, one long value, filters, bulk edits, review,
 // export and going back
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { html, cx, Icon, plural, clock, day, bytes, useLoad } from './lib.js'
+import { html, cx, Icon, plural, clock, day, bytes, useLoad, indentJSON } from './lib.js'
 import { post, api, dbPath, download } from './api.js'
 import { S, dbOf, draw, say, act, fail, shut, open, locked, guard, auto, hidden, isPrivate, sqlFor, openTable, stage, removeRows, keepRow, changeOf, review, saveReviewed, rebase, undo, keyOf, refresh, sync } from './state.js'
 import { show, text, isLong, isObj, editable, isNumber } from './values.js'
 import { B, Dialog, Cancel, Field, Note, Code, Failure, PlanView, Pill, copy } from './ui.js'
-import { ops, setFilters, valueOf, why, rowsOf, sameRow, duplicate, follow, setNull } from './rows.js'
+import { ops, setFilters, valueOf, why, rowsOf, placeOf, duplicate, follow, setNull } from './rows.js'
 
 // ---------- row details ----------
 
@@ -14,7 +14,7 @@ export function Drawer({ t, table, row }) {
   const at = t.data?.columns
   const links = useLoad(() => (row.isNew ? [] : post(dbPath(t.db, 'linked'), { table: t.table, key: row.key })), [t.id, row.isNew ? row.id : keyOf(row.key), S.version[t.db]])
   const box = useRef(null)
-  const rows = rowsOf(t), i = rows.findIndex((r) => sameRow(r, row))
+  const rows = rowsOf(t), i = placeOf(t, row)
   const close = () => { S.drawer = null; t.focus = true; draw() }
   useEffect(() => { box.current.focus({ preventScroll: true }) }, [])
   if (!at) return null
@@ -38,13 +38,24 @@ function DrawerField({ t, table, c, n, row, no }) {
   const changed = !row.isNew && c.name in (changeOf(t.db, t.table, row.key)?.set || {})
   const fks = table.foreignKeys.filter((f) => f.columns.includes(c.name))
   const hint = v === undefined ? (c.auto ? 'set by the database' : c.default !== null ? `default: ${c.default}` : c.notNull ? 'required' : 'NULL') : v === null ? 'NULL' : ''
-  const set = (e) => { const s = e.target.value; if (!(s === '' && (v === null || v === undefined))) stage(t, row, c.name, s) }
+  // what is typed stays while the page draws, and belongs to the row as it was
+  // when the typing began, so that saving notices what others changed meanwhile
+  const [draft, setDraft] = useState(null)
+  const typing = {
+    onInput: (e) => { const s = e.target.value; setDraft((d) => ({ s, from: d?.from || row })) },
+    onBlur: () => {
+      if (!draft) return
+      setDraft(null)
+      const old = valueOf(t, draft.from, n)
+      if (!(draft.s === '' && (old === null || old === undefined))) stage(t, draft.from, c.name, draft.s)
+    },
+  }
   const area = typeof v === 'string' && (v.length > 60 || v.includes('\n'))
   const choices = c.class === 'enum' && c.enum?.length
   const body = hide ? html`<input class="in mono" disabled value="••••••" />`
     : choices ? html`<select class="in mono" disabled=${off} onChange=${(e) => stage(t, row, c.name, e.target.value === '\0' ? null : e.target.value)}>${(!c.notNull || v == null) && html`<option value=${'\0'} selected=${v == null}>NULL</option>`}${c.enum.map((x) => html`<option key=${x} selected=${v === x}>${x}</option>`)}</select>`
-    : area && !off ? html`<textarea class="in mono" rows=${Math.min(8, v.split('\n').length + 1)} spellcheck="false" onChange=${set} value=${v} />`
-    : html`<input class="in mono" spellcheck="false" disabled=${off} placeholder=${hint} value=${v == null ? '' : show(v)} onChange=${set} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} />`
+    : area && !off ? html`<textarea class="in mono" rows=${Math.min(8, v.split('\n').length + 1)} spellcheck="false" ...${typing} value=${draft?.s ?? v} />`
+    : html`<input class="in mono" spellcheck="false" disabled=${off} placeholder=${hint} value=${draft?.s ?? (v == null ? '' : show(v))} ...${typing} onKeyDown=${(e) => e.key === 'Enter' && e.target.blur()} />`
   return html`<div class=${cx('f', changed && 'chg')}><span><label>${c.pk ? html`<${Icon} name="key" />` : null}${c.name} <small>${c.type.toLowerCase()}${c.notNull ? ', required' : ''}</small></label><span class="sp"></span>
     ${fks.map((f) => v != null && html`<button type="button" class="tiny" onClick=${() => follow(t, table, f, row)}>Open in ${f.table}</button>`)}
     ${!hide && v != null && html`<button type="button" class="tiny" onClick=${() => open('cell', { t, row, i: n })}>Expand</button>`}
@@ -77,7 +88,7 @@ export function CellDialog({ over: { t, row, i } }) {
   const no = !!locked(t.db) || !!why(t, table, c, row)
   const value = s ?? text(v)
   const json = !blob && !broken && /^\s*[[{]/.test(value)
-  const format = () => { try { setS(JSON.stringify(JSON.parse(value), null, 2)); setError(null) } catch (e) { setError(new Error('This isn’t valid JSON: ' + e.message)) } }
+  const format = () => { try { setS(indentJSON(value)); setError(null) } catch (e) { setError(new Error('This isn’t valid JSON: ' + e.message)) } }
   const send = (x) => { stage(t, row, c.name, x); t.focus = true; shut() }
   const kind = blob && magic.find(([m]) => v.v.startsWith(m))?.[1]
   const save = () => {
@@ -154,10 +165,10 @@ export function ReviewDialog({ over }) {
   const [peek, setPeek] = useState(false)
   const lines = plan?.statements.map((s) => ((!peek && s.masked) || s.sql)) || []
   const conflict = error?.code === 'conflict'
-  return html`<${Dialog} wide title=${`Save ${plural(over.count, 'change')} to ${where}${dbOf(db)?.production ? ` in ${db}, a production database` : ''}?`} text="This is the exact SQL dbman will run, all together or not at all." foot=${html`${plan && html`<${B} quiet icon="copy" onClick=${() => copy(plan.statements.map((s) => s.sql).join('\n'), 'SQL copied')}>Copy SQL<//>`}<span class="sp"></span><${Cancel} />${conflict || error?.code === 'review' ? html`<${B} primary onClick=${() => (conflict ? act(rebase)(db) : review(db))}>${conflict ? 'Load the current values' : 'Review again'}<//>` : html`<${B} primary icon="check" disabled=${!plan || !!error || over.busy} onClick=${() => saveReviewed(over)}>${over.busy ? 'Saving…' : 'Save changes'}<//>`}`}>
+  return html`<${Dialog} wide title=${`Save ${plural(over.count, 'change')} to ${where}${dbOf(db)?.production ? ` in ${db}, a production database` : ''}?`} text=${error ? '' : 'This is the exact SQL dbman will run, all together or not at all.'} foot=${html`${plan && html`<${B} quiet icon="copy" onClick=${() => copy(plan.statements.map((s) => s.sql).join('\n'), 'SQL copied')}>Copy SQL<//>`}<span class="sp"></span><${Cancel} />${conflict || error?.code === 'review' ? html`<${B} primary onClick=${() => (conflict ? act(rebase)(db) : review(db))}>${conflict ? 'Load the current values' : 'Review again'}<//>` : html`<${B} primary icon="check" disabled=${!plan || !!error || over.busy} onClick=${() => saveReviewed(over)}>${over.busy ? 'Saving…' : 'Save changes'}<//>`}`}>
     ${error && html`<${Failure} error=${error} />`}
     ${conflict && html`<p class="muted">Nothing was saved. Load the current values to see what changed: your edits stay on top of them, and you can review again.</p>`}
-    ${error && plan && !conflict && html`<p class="muted">Nothing was saved. Your edits are still here.</p>`}
+    ${error && !conflict && html`<p class="muted">Nothing was saved. Your edits are still here.</p>`}
     ${!error && html`<${PlanView} plan=${plan && { ...plan, statements: lines.map((sql) => ({ sql })) }} />`}
     ${masked && !error && html`<label class="check"><input type="checkbox" checked=${peek} onChange=${(e) => setPeek(e.target.checked)} /> Show private values. They are saved either way.</label>`}
   <//>`

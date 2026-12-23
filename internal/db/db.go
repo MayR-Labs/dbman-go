@@ -104,10 +104,14 @@ func (d *DB) Close() {
 	defer d.mu.Unlock()
 	d.notice(context.Background())
 	d.e.close()
-	if d.lite != nil && d.o.Store != nil {
+	if d.lite != nil && d.o.Store != nil && !d.lite.replaced() {
 		_ = d.o.Store.SetWatched(d.id, d.lite.stamp(), d.quiet)
 	}
 }
+
+// Replaced reports whether another program put a different file in the place of
+// the one that is open. The database has to be opened again then.
+func (d *DB) Replaced() bool { return d.lite != nil && d.lite.replaced() }
 
 // Type is sqlite, pgsql or mysql
 func (d *DB) Type() string { return d.e.kind() }

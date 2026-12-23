@@ -44,6 +44,8 @@ type Workspace struct {
 	env     config.Env
 	bad     error // why the config file can't be used right now
 	entries []*entry
+	only    map[string]bool // the names this run is about, or nil for all of them
+	locked  map[string]bool // the names opened with --read-only
 	now     func() time.Time
 }
 
@@ -125,24 +127,32 @@ func (w *Workspace) load() error {
 	var next []*entry
 	if f != nil {
 		for _, c := range f.Connections {
+			if w.only != nil && !w.only[c.Name] {
+				continue
+			}
+			// A name that is open for this run only keeps meaning that database:
+			// a page may have edits waiting for it.
+			if slices.ContainsFunc(w.entries, func(e *entry) bool { return !e.saved && strings.EqualFold(e.conn.Name, c.Name) }) {
+				continue
+			}
+			c.ReadOnly = c.ReadOnly || w.locked[c.Name]
 			e := &entry{conn: c, saved: true}
 			for _, old := range w.entries {
-				if old.conn.Name == c.Name && reflect.DeepEqual(old.conn, c) {
-					e, old.saved = old, true
+				if reflect.DeepEqual(old.conn, c) {
+					e = old
 				}
 			}
 			next = append(next, e)
 		}
 	}
 	for _, old := range w.entries {
-		if slices.Contains(next, old) {
-			continue
-		}
-		if !old.saved && !slices.ContainsFunc(next, func(e *entry) bool { return e.conn.Name == old.conn.Name }) {
+		switch {
+		case slices.Contains(next, old):
+		case !old.saved:
 			next = append(next, old)
-			continue
+		default:
+			go old.close()
 		}
-		go old.close()
 	}
 	w.entries = next
 	return nil
@@ -216,7 +226,8 @@ func (w *Workspace) Connection(name string) (config.Connection, error) {
 	return e.conn, nil
 }
 
-// Keep drops every database but the named ones, in that order
+// Keep drops every database but the named ones, in that order. The others stay
+// away when the config file changes.
 func (w *Workspace) Keep(names []string) error {
 	var next []*entry
 	for _, n := range names {
@@ -229,31 +240,143 @@ func (w *Workspace) Keep(names []string) error {
 		}
 	}
 	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.only = map[string]bool{}
+	for _, e := range next {
+		w.only[e.conn.Name] = true
+	}
+	for _, e := range w.entries {
+		if !slices.Contains(next, e) {
+			go e.close()
+		}
+	}
 	w.entries = next
-	w.mu.Unlock()
 	return nil
 }
 
-// AddTemp opens a database for this run only. Its name is made unique.
+// AddTemp opens a database for this run only and returns its name, which is
+// made unique. A database that is already here, or in the config file, keeps
+// that name and its settings, so opening a production database by its path
+// doesn't go around the lock.
 func (w *Workspace) AddTemp(c config.Connection, create bool) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if c.Name == "" {
 		c.Name = nameOf(c)
 	}
-	for _, e := range w.entries { // the same database again
-		have, err1 := e.conn.Resolve(w.Dir, w.env)
-		want, err2 := c.Resolve(w.Dir, w.env)
-		if err1 == nil && err2 == nil && have.Type == want.Type && have.Path == want.Path && have.URL == want.URL && have.Host == want.Host && have.Database == want.Database {
-			return e.conn.Name
+	// those in the config file that aren't part of this run count as well
+	all := slices.Clone(w.entries)
+	if w.file != nil {
+		for _, f := range w.file.Connections {
+			if !slices.ContainsFunc(all, func(e *entry) bool { return e.saved && e.conn.Name == f.Name }) {
+				all = append(all, &entry{conn: f, saved: true})
+			}
 		}
 	}
-	c.Name = scan.Unique(c.Name, w.taken)
+	want, bad := c.Resolve(w.Dir, w.env)
+	for i, e := range all {
+		if bad != nil {
+			break
+		}
+		have, err := e.conn.Resolve(w.Dir, w.env)
+		if err != nil {
+			continue
+		}
+		database, login := same(have, want)
+		switch {
+		case !database:
+			continue
+		case !login || i >= len(w.entries) && w.taken(e.conn.Name, true):
+			// another user, or its name is in use for something else
+			c.Production, c.ReadOnly = c.Production || have.Production, c.ReadOnly || have.ReadOnly
+			c.Private = append(slices.Clone(c.Private), have.Private...)
+			continue
+		case c.ReadOnly && !e.conn.ReadOnly:
+			if w.locked == nil {
+				w.locked = map[string]bool{}
+			}
+			w.locked[e.conn.Name] = true
+			conn := e.conn
+			conn.ReadOnly = true
+			go e.close()
+			e = &entry{conn: conn, saved: e.saved}
+		}
+		if i < len(w.entries) {
+			w.entries[i] = e
+		} else {
+			w.entries = append(w.entries, e)
+			if w.only != nil {
+				w.only[e.conn.Name] = true
+			}
+		}
+		if create {
+			e.mu.Lock()
+			e.create = true
+			e.mu.Unlock()
+		}
+		return e.conn.Name
+	}
+	c.Name = scan.Unique(c.Name, func(n string) bool { return w.taken(n, false) })
 	w.entries = append(w.entries, &entry{conn: c, create: create})
 	return c.Name
 }
 
-func (w *Workspace) taken(n string) bool {
+// Has reports whether a database is already here or in the config file
+func (w *Workspace) Has(c config.Connection) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	want, err := c.Resolve(w.Dir, w.env)
+	if err != nil {
+		return false
+	}
+	var all []config.Connection
+	if w.file != nil {
+		all = append(all, w.file.Connections...)
+	}
+	for _, e := range w.entries {
+		all = append(all, e.conn)
+	}
+	return slices.ContainsFunc(all, func(o config.Connection) bool {
+		have, err := o.Resolve(w.Dir, w.env)
+		if err != nil {
+			return false
+		}
+		database, _ := same(have, want)
+		return database
+	})
+}
+
+// same compares two resolved connections: whether they lead to one database,
+// and whether they do so as the same user
+func same(a, b config.Connection) (database, login bool) {
+	if a.Type != b.Type {
+		return false, false
+	}
+	if a.Type == config.SQLite {
+		if a.Path == b.Path {
+			return true, true
+		}
+		x, err1 := os.Stat(a.Path)
+		y, err2 := os.Stat(b.Path)
+		ok := err1 == nil && err2 == nil && os.SameFile(x, y)
+		return ok, ok
+	}
+	p, ok1 := a.Place()
+	q, ok2 := b.Place()
+	if !ok1 || !ok2 {
+		return a.URL == b.URL && a.URL != "", a.URL == b.URL
+	}
+	login = p.User == q.User
+	p.User, q.User = "", ""
+	return p == q, login
+}
+
+// taken reports whether a name is in use in this run, or also anywhere in the
+// config file
+func (w *Workspace) taken(n string, run bool) bool {
+	if !run && w.file != nil && slices.ContainsFunc(w.file.Connections, func(c config.Connection) bool { return strings.EqualFold(c.Name, n) }) {
+		return true
+	}
 	return slices.ContainsFunc(w.entries, func(e *entry) bool { return strings.EqualFold(e.conn.Name, n) })
 }
 
@@ -288,7 +411,7 @@ func (w *Workspace) Save(c config.Connection) error {
 		}
 	}
 	if w.path == "" {
-		data, err := config.Starter(w.file.Port(), false, []config.Connection{c})
+		data, err := config.Starter(w.file.Port(), false, nil, []config.Connection{c})
 		if err != nil {
 			return err
 		}
@@ -316,6 +439,9 @@ func (w *Workspace) Save(c config.Connection) error {
 		}
 		return false
 	})
+	if w.only != nil {
+		w.only[c.Name] = true
+	}
 	return w.load()
 }
 
@@ -348,8 +474,12 @@ func (w *Workspace) DB(ctx context.Context, name string) (*db.DB, error) {
 	w.mu.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.open != nil {
+	if e.open != nil && !e.open.Replaced() {
 		return e.open, nil
+	}
+	if e.open != nil { // a reset, or a checkout, put another file there
+		e.open.Close()
+		e.open = nil
 	}
 	if e.err != nil && e.conn.Type != config.SQLite && time.Since(e.tried) < retryAfter {
 		return nil, e.err

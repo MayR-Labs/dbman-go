@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,13 +28,19 @@ import (
 // is in use.
 type sqliteEngine struct {
 	path     string
+	file     os.FileInfo // the file that was opened, which another may replace
 	readOnly bool
 	reader   *sql.DB
 	writer   *sql.DB
 	conn     *sql.Conn // the writer's only connection
 
 	mark int64 // the writer's data_version when last looked at
+	used bool  // someone's own SQL ran on the writer, so it needs a new connection
 }
+
+// errReplaced means the path leads to another file than the one that is open.
+// Changes would go to the old one, which nobody will see again.
+var errReplaced = errors.New("another program replaced this database's file: try again to use the new one")
 
 var openFiles = struct {
 	sync.Mutex
@@ -94,6 +101,9 @@ func openSQLite(ctx context.Context, path string, readOnly, create bool) (*sqlit
 	if readOnly {
 		mode = "ro"
 	}
+	if e.file, err = os.Stat(e.path); err != nil {
+		return fail(err)
+	}
 	if e.reader, err = sql.Open("sqlite", state.FileURI(e.path, url.Values{"mode": {mode}, "_pragma": {"busy_timeout(4000)", "query_only(1)"}})); err != nil {
 		return fail(err)
 	}
@@ -104,18 +114,63 @@ func openSQLite(ctx context.Context, path string, readOnly, create bool) (*sqlit
 		return fail(err)
 	}
 	if !readOnly {
-		if e.writer, err = sql.Open("sqlite", state.FileURI(e.path, url.Values{"mode": {"rw"}, "_pragma": {"busy_timeout(4000)", "foreign_keys(1)"}})); err != nil {
+		if e.writer, e.conn, err = e.openWriter(ctx); err != nil {
 			return fail(err)
 		}
-		e.writer.SetMaxOpenConns(1)
-		if e.conn, err = e.writer.Conn(ctx); err != nil {
-			return fail(err)
-		}
-		if e.mark, err = e.dataVersion(ctx); err != nil {
+		if e.mark, err = dataVersion(ctx, e.conn); err != nil {
 			return fail(err)
 		}
 	}
+	if e.replaced() {
+		return fail(errReplaced)
+	}
 	return e, nil
+}
+
+func (e *sqliteEngine) openWriter(ctx context.Context) (*sql.DB, *sql.Conn, error) {
+	w, err := sql.Open("sqlite", state.FileURI(e.path, url.Values{"mode": {"rw"}, "_pragma": {"busy_timeout(4000)", "foreign_keys(1)"}}))
+	if err != nil {
+		return nil, nil, err
+	}
+	w.SetMaxOpenConns(1)
+	c, err := w.Conn(ctx)
+	if err != nil {
+		w.Close()
+		return nil, nil, err
+	}
+	return w, c, nil
+}
+
+// renew gives the writer a new connection, without the temporary tables and
+// settings that someone's own SQL may have left on the old one
+func (e *sqliteEngine) renew(ctx context.Context) error {
+	w, c, err := e.openWriter(ctx)
+	if err != nil {
+		return err
+	}
+	v, err := dataVersion(ctx, c)
+	if err != nil {
+		c.Close()
+		w.Close()
+		return err
+	}
+	// Ask the old one last: what is written from here on shows on the new one
+	if old, err := dataVersion(ctx, e.conn); err == nil && old != e.mark {
+		v-- // so that it still counts as another program's
+	}
+	e.conn.Close()
+	e.writer.Close()
+	e.writer, e.conn, e.mark, e.used = w, c, v, false
+	return nil
+}
+
+// replaced reports whether the path no longer leads to the file that is open
+func (e *sqliteEngine) replaced() bool {
+	st, err := os.Stat(e.path)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return e.file != nil && !os.SameFile(e.file, st)
 }
 
 func (e *sqliteEngine) identity() string { return e.path }
@@ -137,9 +192,9 @@ func (e *sqliteEngine) close() {
 	openFiles.Unlock()
 }
 
-// dataVersion changes when a connection other than the writer commits
-func (e *sqliteEngine) dataVersion(ctx context.Context) (v int64, err error) {
-	err = e.conn.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v)
+// dataVersion changes when a connection other than c commits
+func dataVersion(ctx context.Context, c *sql.Conn) (v int64, err error) {
+	err = c.QueryRowContext(ctx, "PRAGMA data_version").Scan(&v)
 	return v, err
 }
 
@@ -149,7 +204,7 @@ func (e *sqliteEngine) othersWrote(ctx context.Context) bool {
 	if e.conn == nil {
 		return false
 	}
-	v, err := e.dataVersion(ctx)
+	v, err := dataVersion(ctx, e.conn)
 	if err != nil || v == e.mark {
 		return false
 	}
@@ -168,16 +223,46 @@ func (e *sqliteEngine) fileSize() int64 {
 	return n
 }
 
+// fileInfo is os.Stat with a time and size that are up to date. Windows only
+// brings what a folder says of a file up to date once the file is closed.
+// Elsewhere the file must not be opened, as said above, nor need it be.
+func fileInfo(path string) (os.FileInfo, error) {
+	if runtime.GOOS != "windows" {
+		return os.Stat(path)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
 // stamp changes whenever the file does (and sometimes when only its log was
 // folded in, which errs on the side of a warning)
 func (e *sqliteEngine) stamp() string {
 	var b strings.Builder
 	for _, suffix := range []string{"", "-wal"} {
-		if st, err := os.Stat(e.path + suffix); err == nil && st.Size() > 0 {
+		if st, err := fileInfo(e.path + suffix); err == nil && st.Size() > 0 {
 			fmt.Fprintf(&b, "%s:%d:%d;", suffix, st.Size(), st.ModTime().UnixNano())
 		}
 	}
 	return b.String()
+}
+
+// settled is stamp for a moment when the write lock is held. File times move in
+// small steps, so a write soon after the last one could go unseen: wait for the
+// next step first.
+func (e *sqliteEngine) settled() string {
+	const step = 20 * time.Millisecond
+	for _, suffix := range []string{"", "-wal"} {
+		if st, err := fileInfo(e.path + suffix); err == nil {
+			if age := time.Since(st.ModTime()); age >= 0 && age < step {
+				time.Sleep(step - age)
+			}
+		}
+	}
+	return e.stamp()
 }
 
 // ---------- copies ----------
@@ -221,9 +306,13 @@ func (e *sqliteEngine) copyTo(ctx context.Context, file string) error {
 	})
 }
 
+// errMoved means another program wrote between a copy and the restore
+var errMoved = errors.New("another program keeps writing to this database: stop it first")
+
 // restoreFrom replaces the whole database with a copy. Other connections see
-// it as one transaction.
-func (e *sqliteEngine) restoreFrom(ctx context.Context, file string) error {
+// it as one transaction. Once nobody else can write, it checks that the file
+// still has the given stamp, and calls record before anything changes.
+func (e *sqliteEngine) restoreFrom(ctx context.Context, file, stamp string, record func() error) error {
 	if _, err := os.Stat(file); err != nil {
 		return errors.New("the snapshot's file is gone")
 	}
@@ -232,14 +321,27 @@ func (e *sqliteEngine) restoreFrom(ctx context.Context, file string) error {
 		if err != nil {
 			return err
 		}
-		deadline := time.Now().Add(4 * time.Second)
-		var more bool
-		for {
-			more, err = bk.Step(-1)
-			if err == nil || !isBusy(err) || time.Now().After(deadline) || ctx.Err() != nil {
-				break
+		more := false
+		step := func(pages int32) error {
+			deadline := time.Now().Add(4 * time.Second)
+			for {
+				more, err = bk.Step(pages)
+				if err == nil || !isBusy(err) || time.Now().After(deadline) || ctx.Err() != nil {
+					return err
+				}
+				time.Sleep(50 * time.Millisecond)
 			}
-			time.Sleep(50 * time.Millisecond)
+		}
+		// no pages yet: this only takes the write lock, which is kept to the end
+		err = step(0)
+		if err == nil && e.stamp() != stamp {
+			err = errMoved
+		}
+		if err == nil {
+			err = record()
+		}
+		if err == nil {
+			err = step(-1)
 		}
 		if ferr := bk.Finish(); err == nil {
 			err = ferr
@@ -262,17 +364,33 @@ func isBusy(err error) bool {
 // ---------- sessions ----------
 
 type sqliteSession struct {
+	e       *sqliteEngine // for the writer's
+	writing bool
 	conn    *sql.Conn
 	done    bool
 	release func()
 }
 
+// begin starts a transaction. When the caller leaves at that very moment,
+// SQLite may have started it although it reports an error, and it would stay
+// open and lock everyone else out.
+func begin(ctx context.Context, c *sql.Conn, how string) error {
+	_, err := c.ExecContext(ctx, how)
+	if err != nil {
+		_, _ = c.ExecContext(context.Background(), "ROLLBACK")
+	}
+	return err
+}
+
 func (e *sqliteEngine) read(ctx context.Context) (session, error) {
+	if e.replaced() {
+		return nil, errReplaced
+	}
 	c, err := e.reader.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := c.ExecContext(ctx, "BEGIN"); err != nil {
+	if err := begin(ctx, c, "BEGIN"); err != nil {
 		c.Close()
 		return nil, err
 	}
@@ -282,6 +400,9 @@ func (e *sqliteEngine) read(ctx context.Context) (session, error) {
 // console uses a connection of its own, opened read-only, so nothing typed
 // into the editor can reach the ones dbman relies on
 func (e *sqliteEngine) console(ctx context.Context) (session, error) {
+	if e.replaced() {
+		return nil, errReplaced
+	}
 	d, err := sql.Open("sqlite", state.FileURI(e.path, url.Values{"mode": {"ro"}, "_pragma": {"busy_timeout(4000)", "query_only(1)"}}))
 	if err != nil {
 		return nil, err
@@ -291,7 +412,7 @@ func (e *sqliteEngine) console(ctx context.Context) (session, error) {
 		d.Close()
 		return nil, err
 	}
-	if _, err := c.ExecContext(ctx, "BEGIN"); err != nil {
+	if err := begin(ctx, c, "BEGIN"); err != nil {
 		c.Close()
 		d.Close()
 		return nil, err
@@ -303,11 +424,32 @@ func (e *sqliteEngine) write(ctx context.Context) (session, error) {
 	if e.conn == nil {
 		return nil, ErrReadOnly
 	}
-	if _, err := e.conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+	if e.used {
+		if err := e.renew(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if err := begin(ctx, e.conn, "BEGIN IMMEDIATE"); err != nil {
 		return nil, err
 	}
-	return &sqliteSession{conn: e.conn}, nil
+	if e.replaced() { // asked now, because taking the lock may have waited
+		_, _ = e.conn.ExecContext(context.Background(), "ROLLBACK")
+		return nil, errReplaced
+	}
+	return &sqliteSession{conn: e.conn, writing: true, e: e}, nil
 }
+
+// taint marks the connection as used by someone's own SQL
+func (s *sqliteSession) taint() {
+	if s.e != nil {
+		s.e.used = true
+	}
+}
+
+func (s *sqliteSession) writes() bool { return s.writing }
+
+// errZero is for SQL that SQLite would stop reading halfway
+var errZero = errors.New("the SQL holds a zero byte, and SQLite would ignore everything after it")
 
 func (s *sqliteSession) commit(ctx context.Context) error {
 	if _, err := s.conn.ExecContext(ctx, "COMMIT"); err != nil {
@@ -334,6 +476,9 @@ func (s *sqliteSession) end() {
 }
 
 func (s *sqliteSession) exec(ctx context.Context, q string) (result, error) {
+	if strings.IndexByte(q, 0) >= 0 {
+		return result{}, errZero
+	}
 	r, err := s.conn.ExecContext(ctx, q)
 	if err != nil {
 		return result{}, err
@@ -365,6 +510,9 @@ func fromSQLite(v any) Value {
 }
 
 func (s *sqliteSession) query(ctx context.Context, q string, head func([]ResultColumn), row func([]Value) error) error {
+	if strings.IndexByte(q, 0) >= 0 {
+		return errZero
+	}
 	rows, err := s.conn.QueryContext(ctx, q)
 	if err != nil {
 		return err

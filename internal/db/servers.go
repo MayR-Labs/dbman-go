@@ -20,7 +20,7 @@ func targetOf(c config.Connection, port string) (target, error) {
 	t := target{host: c.Host, port: c.Port, user: c.User, password: c.Password, database: c.Database, params: url.Values{}}
 	if c.URL != "" {
 		u, err := url.Parse(c.URL)
-		if err != nil {
+		if err != nil || config.OddURL(c.URL) {
 			// the error would repeat the URL, and so the password
 			return t, errors.New("the database URL can't be read. Characters such as @ # / : % in a password have to be written as %40 %23 %2F %3A %25")
 		}

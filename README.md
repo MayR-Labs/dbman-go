@@ -1,0 +1,265 @@
+<p align="center"><img src="docs/assets/logo.svg" width="72" height="72" alt="dbman logo"></p>
+
+# dbman
+
+<sub>Made by [MLabs](https://opensource.mlabs.ng) · free and open source</sub>
+
+**dbman** opens your project's databases in the browser: SQLite, PostgreSQL, MySQL and MariaDB. Edit rows and tables like a spreadsheet, see the exact SQL before it runs, and undo it if you were wrong.
+
+```bash
+dbman sqlite app.db    # open a file
+dbman init             # or list the project's databases in dbman.yaml…
+dbman                  # …and open them all
+```
+
+<p align="center"><img src="docs/assets/screenshots/rows.png" alt="The rows of a table, with two edited cells waiting to be saved" width="860"></p>
+
+---
+
+## ✨ Why dbman?
+
+- **🔍 You see the SQL first.** Edits wait until you press *Review and save*, which shows the exact statements. They run in one transaction, all or nothing. If you prefer, auto-sync saves each edit at once.
+- **↩️ Undo.** dbman copies a SQLite database before every change, so anything can be taken back. On a server it records the rows it changes and can put those back. When undo won't work, it tells you before you save, not after.
+- **🤝 It never overwrites someone else's change.** If a value changed since you loaded it, the save stops and shows you.
+- **📄 One file for the team.** `dbman.yaml` lists the project's databases and is committed; passwords stay in `.env`. Saved queries live in the repo too.
+- **🛑 Production is locked.** Mark a database as production and it stays read-only, under a red bar, until you type its name.
+- **🗂️ Several databases at once**, in tabs side by side or in separate windows.
+- **⌨️ Made for the keyboard.** Arrow keys, `Enter` to edit, copy and paste, and `Cmd/Ctrl+K` to jump anywhere.
+- **🙈 Safe to share your screen.** One switch hides emails, phone numbers and other private columns.
+- **📦 One small program.** No Docker, no account, nothing sent anywhere. It runs on macOS, Linux and Windows.
+
+---
+
+## 📋 Table of Contents
+
+- [Quick Start](#-quick-start)
+- [Installation](#-installation)
+- [The Web UI](#️-the-web-ui)
+- [The Config](#-the-config)
+- [Commands](#-commands)
+- [Undo and Its Limits](#️-undo-and-its-limits)
+- [Security](#-security)
+- [Development](#️-development)
+
+---
+
+## 🚀 Quick Start
+
+In a project that has a database:
+
+```bash
+dbman init
+```
+
+dbman looks for SQLite files and for database settings in `.env` (`DATABASE_URL`, Laravel's `DB_*`), and offers to add them. Then:
+
+```bash
+dbman
+```
+
+```
+✅ dbman v0.1.0 is running
+   shop        ./data/shop.sqlite
+   production  db.example.com/shop  production, locked until you type its name
+
+   Open:  http://localhost:4050/#token=3f9c…
+
+   Only this computer can reach it. Press Ctrl+C to stop.
+```
+
+No project? Open something directly:
+
+```bash
+dbman sqlite app.db logs.db
+dbman pgsql 'postgres://me:${DB_PASSWORD}@localhost/app'
+dbman mysql 'mysql://root@localhost/shop'
+```
+
+Nothing to try it on? This makes a database with two linked tables, fills it and opens it:
+
+```bash
+touch demo.db
+dbman query -d demo.db --write "
+  CREATE TABLE customers (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE, city TEXT);
+  CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER NOT NULL REFERENCES customers(id),
+                       total INTEGER NOT NULL, status TEXT, placed_at DATETIME);"
+dbman seed -d demo.db --rows 100
+dbman sqlite demo.db
+```
+
+---
+
+## 🔧 Installation
+
+### Package managers
+
+| With | Run |
+|---|---|
+| **Homebrew** (macOS, Linux) | `brew install mayr-labs/tap/dbman` |
+| **winget** (Windows) | `winget install MayRLabs.dbman` |
+| **Go** 1.26+ | `go install github.com/MayR-Labs/dbman-go/cmd/dbman@latest` |
+
+With **Scoop** (Windows):
+
+```powershell
+scoop bucket add mayr-labs https://github.com/MayR-Labs/scoop-bucket
+scoop install dbman
+```
+
+### Install script (Linux, macOS)
+
+```bash
+curl -sSL https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/install.sh | bash
+```
+
+The script detects your OS and CPU, downloads the latest release, verifies its SHA-256 checksum and installs it to `/usr/local/bin`. Set `INSTALL_DIR` to install somewhere else:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/install.sh | INSTALL_DIR="$HOME/.local/bin" bash
+```
+
+### Download a binary
+
+Every [release](https://github.com/MayR-Labs/dbman-go/releases) has binaries for Linux, macOS and Windows, on x64 and ARM64. Check a download's build provenance with the GitHub CLI:
+
+```bash
+gh attestation verify dbman-darwin-arm64 --repo MayR-Labs/dbman-go
+```
+
+### Build from source
+
+```bash
+git clone https://github.com/MayR-Labs/dbman-go && cd dbman-go
+go build -o dbman ./cmd/dbman && sudo mv dbman /usr/local/bin/
+```
+
+### Verify the installation
+
+```bash
+dbman --version
+```
+
+---
+
+## 🖥️ The Web UI
+
+**Rows.** Search, filter, sort and page through a table. Double-click a cell or press `Enter` to edit, `Delete` for NULL, `Space` to select rows and change them together. Links to other tables work in both directions. Every row opens in a drawer with room for long text, JSON and images.
+
+**Review and save** shows what your edits come to:
+
+<p align="center"><img src="docs/assets/screenshots/review.png" alt="The review dialog: two UPDATE statements, and a note that a snapshot is taken first" width="860"></p>
+
+**Structure.** Create, rename, empty and drop tables; add, rename and drop columns; manage indexes and foreign keys. Then turn the changes into a migration file for plain SQL, goose, golang-migrate or Laravel. Changing an existing column's type isn't supported yet.
+
+**SQL editor.** Completion for your tables and columns, history, Explain, and charts of the result. Saved queries are `.sql` files in `.dbman/queries`, so they are shared and reviewed like code. SQL that changes data is shown for review first.
+
+<p align="center"><img src="docs/assets/screenshots/sql.png" alt="The SQL editor in dark mode, with a query's result as a bar chart" width="860"></p>
+
+**Snapshots.** Every change and every copy, newest first, with the SQL that ran. Undo the last one, or go back to any of them.
+
+<p align="center"><img src="docs/assets/screenshots/snapshots.png" alt="The snapshots page: three changes and a named snapshot, each with a button to go back" width="860"></p>
+
+**Diagram** draws the tables and their links. **Import** adds a CSV or JSON file, with a preview and column matching. Drop a SQLite file anywhere on the page to open it.
+
+**Your way.** Pick from six accent colours, and light, dark or your system's mode. It works on a narrow window too.
+
+<p align="center"><img src="docs/assets/screenshots/diagram.png" alt="A diagram of seven tables and the links between them" width="600">&nbsp;&nbsp;<img src="docs/assets/screenshots/mobile.png" alt="The rows of a table in a narrow window" width="200"></p>
+
+---
+
+## 📄 The Config
+
+```yaml
+# dbman.yaml (commit it)
+version: 1
+connections:
+  - name: shop
+    type: sqlite
+    path: ./data/shop.sqlite
+
+  - name: production
+    type: pgsql                  # or mysql, for MariaDB too
+    url: ${DATABASE_URL}         # from your shell or .env
+    production: true             # locked until you type its name
+    private: [customers.email]   # hidden while you share your screen
+```
+
+`dbman init` writes it, and `dbman add` adds to it while keeping your comments. Every field is in [docs/config.md](docs/config.md).
+
+---
+
+## 📖 Commands
+
+| Command | What it does |
+| :-- | :-- |
+| `dbman`, `dbman run [name…]` | Open the web UI with the project's databases |
+| `dbman sqlite <path…>` | Open one or more SQLite files |
+| `dbman pgsql [url]`, `dbman mysql [url]` | Open a server's database |
+| `dbman init` | Write `dbman.yaml`, with the databases the project already uses |
+| `dbman add` | Add a database to it |
+| `dbman list` | List them, and whether each one connects |
+| `dbman query "SELECT …"` | Run SQL and print a table, CSV or JSON |
+| `dbman export <table>` | Write a table as CSV, JSON or SQL |
+| `dbman import <file>` | Add the rows of a CSV or JSON file |
+| `dbman seed [table…]` | Fill tables with made-up data that looks real and respects links |
+| `dbman snapshot` | Copy a SQLite database, to go back to later |
+| `dbman history`, `dbman undo` | See what changed, and take it back |
+| `dbman diff <a> <b>` | Compare two databases or snapshots: structure and rows |
+| `dbman types <ts\|dart\|go>` | Write the tables as TypeScript, Dart or Go types |
+
+Full reference: [docs/commands.md](docs/commands.md).
+
+---
+
+## ↩️ Undo and Its Limits
+
+| Change | SQLite | PostgreSQL, MySQL, MariaDB |
+| :-- | :-- | :-- |
+| Rows: edits, imports, `dbman seed` | ✅ | ✅ |
+| Structure: tables, columns, indexes, links | ✅ | ❌ |
+| SQL you type yourself | ✅ | ❌ |
+
+- Going back on SQLite restores the whole file, including what your app wrote since. dbman warns you when that applies, and copies the current state first.
+- A SQLite database over 256 MB isn't copied for each change, so it has a server's limits. You can raise that in the config.
+- Copies hold real data. They stay in your own config folder, readable only by you, and never in the project.
+
+The details are in [docs/safety.md](docs/safety.md).
+
+---
+
+## 🔐 Security
+
+- dbman only listens on this computer, and every run has a new random token. Requests from other websites or host names are refused.
+- Passwords are never printed or shown, and `dbman add` keeps them out of the config.
+- Production databases are locked by the program, not by the page.
+- Nothing leaves your computer: no analytics, no update checks, no outside fonts or scripts.
+
+More in [docs/safety.md](docs/safety.md#security).
+
+---
+
+## 🛠️ Development
+
+```bash
+go build ./...
+go test -race ./...
+gofmt -l . && go vet ./...
+```
+
+The UI's source is in `internal/web/ui` (Preact + htm, built with Vite). After changing it, rebuild the embedded files and commit them:
+
+```bash
+go generate ./internal/web
+```
+
+The tests for servers run when you name an empty database made for them:
+
+```bash
+DBMAN_TEST_POSTGRES='postgres://…' go test -p 1 -run TestLiveDatabases ./internal/db ./cmd
+```
+
+See [.github/copilot-instructions.md](.github/copilot-instructions.md) for the architecture and rules.
+
+---
+
+Made by [MLabs](https://opensource.mlabs.ng), the open-source side of [MLabs Technologies](https://mlabs.ng). MIT licensed.

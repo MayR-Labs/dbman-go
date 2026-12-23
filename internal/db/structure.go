@@ -486,13 +486,23 @@ func (d *DB) emptyTable(ctx context.Context, s session, sc *Schema, w *work, t *
 	if len(t.Triggers) > 0 {
 		w.warn("%s has triggers. Undo puts its rows back, but not what the triggers changed.", t.Name)
 	}
-	for _, r := range rows {
-		w.ops = append(w.ops, rowOp{Table: t.Name, Kind: "delete", Key: t.rowKey(r), Cols: t.names(), Before: r[t.skip():]})
+	cells := make([][]Value, len(rows))
+	for i, r := range rows {
+		cells[i] = r[t.skip():]
+	}
+	order, ok := t.childrenFirst(cells) // undo starts at the end, with the rows others point to
+	if !ok {
+		w.noUndo("rows of " + t.Name + " point to each other in a circle")
+		return nil
+	}
+	for _, i := range order {
+		w.ops = append(w.ops, rowOp{Table: t.Name, Kind: "delete", Key: t.rowKey(rows[i]), Cols: t.names(), Before: cells[i]})
 	}
 	n := int64(len(rows))
 	w.run = func(ctx context.Context, s session, w *work) error {
 		r, err := s.exec(ctx, w.Statements[0].SQL)
-		if err == nil && r.affected != n {
+		// a table whose rows delete each other counts only some of them
+		if err == nil && (r.affected > n || r.affected < n && !t.links(t.Name)) {
 			err = fmt.Errorf("%w: %s has more rows now", ErrConflict, t.Name)
 		}
 		return err

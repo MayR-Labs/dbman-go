@@ -42,6 +42,9 @@ func (e *ScriptError) Error() string {
 func (e *ScriptError) Unwrap() error { return e.Err }
 
 func (d *DB) statements(sql string) ([]statement, error) {
+	if strings.IndexByte(sql, 0) >= 0 { // what is after it may not run
+		return nil, errors.New("the SQL holds a zero byte: take it out first")
+	}
 	sts := split(sql, d.Type())
 	if len(sts) == 0 {
 		return nil, errors.New("there is no SQL to run")
@@ -118,9 +121,16 @@ func (d *DB) runOne(ctx context.Context, s session, st statement, limit int) (*R
 	}
 	r.Rows = [][]any{}
 	head := func(c []ResultColumn) { r.Columns = c }
+	// Where SQL may write, every row has to be read: a function called for each
+	// row would otherwise only run for the first ones.
+	w, ok := s.(interface{ writes() bool })
+	writes := ok && w.writes()
 	each := func(v []Value) error {
 		if limit > 0 && len(r.Rows) >= limit {
 			r.More = true
+			if writes {
+				return nil
+			}
 			return errStop
 		}
 		row := make([]any, len(v))
@@ -131,7 +141,7 @@ func (d *DB) runOne(ctx context.Context, s session, st statement, limit int) (*R
 		return nil
 	}
 	var err error
-	if l, ok := s.(limiter); ok && limit > 0 {
+	if l, ok := s.(limiter); ok && limit > 0 && !writes {
 		err = l.limited(ctx, st, limit+1, head, each)
 	} else {
 		err = s.query(ctx, st.SQL, head, each)
@@ -186,6 +196,10 @@ func (d *DB) script(sql string, limit int, out *Run) builder {
 			w.warn("MySQL saves structure changes at once. If a later statement fails, the earlier ones stay.")
 		}
 		w.run = func(ctx context.Context, s session, _ *work) error {
+			// temporary tables and settings must not reach dbman's own SQL
+			if t, ok := s.(interface{ taint() }); ok {
+				t.taint()
+			}
 			r, err := d.runAll(ctx, s, sts, limit)
 			if out != nil && r != nil {
 				out.Results = r.Results

@@ -92,6 +92,16 @@ func (s *Server) routes() http.Handler {
 		}
 		return d.Rows(r.Context(), q)
 	})
+	on("POST current", func(r *http.Request, d *db.DB) (any, error) {
+		in, err := read[struct {
+			Table string    `json:"table"`
+			Keys  []*db.Key `json:"keys"`
+		}](r)
+		if err != nil {
+			return nil, err
+		}
+		return d.Current(r.Context(), in.Table, in.Keys)
+	})
 	on("POST cell", s.cell)
 	on("POST linked", func(r *http.Request, d *db.DB) (any, error) {
 		in, err := read[rowRef](r)
@@ -462,18 +472,13 @@ func (s *Server) found(*http.Request) (any, error) {
 		From string `json:"from"`
 		Size int64  `json:"size,omitempty"`
 	}
-	have := map[string]bool{}
-	for _, n := range s.ws.Names() {
-		if c, err := s.ws.Connection(n); err == nil {
-			if r, err := c.Resolve(s.ws.Dir, s.ws.Env()); err == nil {
-				have[r.Type+r.Path+r.URL+r.Host+r.Database] = true
-			}
-		}
-	}
 	out := []item{}
 	for _, f := range scan.Project(s.ws.Dir, db.IsOpen) {
-		if r, err := f.Connection.Resolve(s.ws.Dir, s.ws.Env()); err == nil && have[r.Type+r.Path+r.URL+r.Host+r.Database] {
+		if s.ws.Has(f.Connection) {
 			continue
+		}
+		if _, err := f.Connection.Resolve(s.ws.Dir, s.ws.Env()); err != nil {
+			continue // its variables are in a file that dbman doesn't read here
 		}
 		out = append(out, item{f.Connection, f.From, f.Size})
 	}

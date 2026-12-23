@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ type Found struct {
 	Connection config.Connection `json:"connection"`
 	From       string            `json:"from"` // the file it was found in
 	Size       int64             `json:"size,omitempty"`
+	Env        string            `json:"-"` // the .env file that has its variables
 }
 
 const (
@@ -111,6 +113,21 @@ var urlVars = []string{"DATABASE_URL", "DB_URL", "POSTGRES_URL", "POSTGRESQL_URL
 // EnvFiles are the .env files looked at. Production ones are left alone.
 var EnvFiles = []string{".env", ".env.local", ".env.development"}
 
+// NeedsEnvFiles lists the files a config has to name for these databases to
+// open, or nothing when the ones dbman reads by itself are enough
+func NeedsEnvFiles(dir string, found []Found) []string {
+	if !slices.ContainsFunc(found, func(f Found) bool { return f.Env != "" && !slices.Contains(config.DefaultEnvFiles, f.Env) }) {
+		return nil
+	}
+	var out []string
+	for _, name := range []string{".env", ".env.development", ".env.local"} { // the last one wins, as in most frameworks
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
 // Settings finds the database settings in the project's .env files. The
 // connections refer to the variables, so no password is copied.
 func Settings(dir string) []Found {
@@ -137,11 +154,19 @@ func Settings(dir string) []Found {
 				c = config.Connection{Name: CleanName(strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))), Type: config.SQLite, Path: path}
 			}
 			taken[v] = true
-			out = append(out, Found{Connection: c, From: name + " (" + v + ")"})
+			f := Found{Connection: c, From: name + " (" + v + ")"}
+			if c.Type != config.SQLite {
+				f.Env = name
+			}
+			out = append(out, f)
 		}
 		if c, ok := laravel(dir, env); ok && !taken["DB_CONNECTION"] {
 			taken["DB_CONNECTION"] = true
-			out = append(out, Found{Connection: c, From: name + " (DB_CONNECTION)"})
+			f := Found{Connection: c, From: name + " (DB_CONNECTION)"}
+			if c.Type != config.SQLite {
+				f.Env = name
+			}
+			out = append(out, f)
 		}
 	}
 	return out

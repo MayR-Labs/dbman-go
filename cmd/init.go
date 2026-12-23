@@ -38,6 +38,7 @@ Without a terminal, or with --yes, everything found is added.`,
 			return fmt.Errorf("the port is from 1 to 65535, not %d", initPort)
 		}
 		var conns []config.Connection
+		var envFiles []string
 		if !initNoScan {
 			found := scan.Project(".", db.IsOpen)
 			if len(found) > 0 {
@@ -67,6 +68,7 @@ Without a terminal, or with --yes, everything found is added.`,
 					picked = append(picked, found[i])
 				}
 			}
+			envFiles = scan.NeedsEnvFiles(".", picked)
 			for _, f := range picked {
 				conns = append(conns, f.Connection)
 			}
@@ -75,7 +77,7 @@ Without a terminal, or with --yes, everything found is added.`,
 		if initJSON {
 			name = "dbman.json"
 		}
-		data, err := config.Starter(initPort, initJSON, conns)
+		data, err := config.Starter(initPort, initJSON, envFiles, conns)
 		if err != nil {
 			return err
 		}

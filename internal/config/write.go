@@ -19,6 +19,7 @@ import (
 // Add appends a connection to the config file at path. In YAML every other
 // line, comment and blank line stays as it is.
 func Add(path string, c Connection) error {
+	path = behindLink(path)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -32,6 +33,15 @@ func Add(path string, c Connection) error {
 		perm = st.Mode().Perm()
 	}
 	return utils.WriteFileAtomic(path, out, perm)
+}
+
+// behindLink is the file a symbolic link leads to. Writing a file replaces it,
+// and that would leave the shared one as it was.
+func behindLink(path string) string {
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		return p
+	}
+	return path
 }
 
 // appended returns the config data with c added
@@ -136,7 +146,7 @@ func insertYAML(data []byte, c Connection) ([]byte, error) {
 		at = list.Content[len(list.Content)-1].Line
 		for i := at; i < len(lines); i++ {
 			t := strings.TrimSpace(lines[i])
-			if t == "" || strings.HasPrefix(t, "#") {
+			if t == "" || strings.HasPrefix(t, "#") && indentOf(lines[i]) <= indent {
 				continue
 			}
 			if indentOf(lines[i]) <= indent {
@@ -179,7 +189,7 @@ func rewriteYAML(data []byte, c Connection) ([]byte, error) {
 	if err := item.Encode(c); err != nil {
 		return nil, err
 	}
-	_, list := connectionsNode(root)
+	key, list := connectionsNode(root)
 	if list == nil {
 		list = &yaml.Node{}
 		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "connections"}, list)
@@ -187,6 +197,9 @@ func rewriteYAML(data []byte, c Connection) ([]byte, error) {
 	if list.Kind != yaml.SequenceNode {
 		foot := list.FootComment
 		*list = yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", FootComment: foot}
+	}
+	if list.Style&yaml.FlowStyle != 0 && key != nil && key.LineComment == "" {
+		key.LineComment, list.LineComment = list.LineComment, "" // it would be dropped
 	}
 	list.Style = 0
 	list.Content = append(list.Content, &item)
@@ -200,15 +213,18 @@ func rewriteYAML(data []byte, c Connection) ([]byte, error) {
 }
 
 // Starter returns the file `dbman init` writes
-func Starter(port int, asJSON bool, conns []Connection) ([]byte, error) {
+func Starter(port int, asJSON bool, envFiles []string, conns []Connection) ([]byte, error) {
 	if asJSON {
-		f := &File{Schema: SchemaURL, Version: 1, Server: Server{Port: port}, Connections: conns}
+		f := &File{Schema: SchemaURL, Version: 1, Server: Server{Port: port}, EnvFiles: envFiles, Connections: conns}
 		if f.Connections == nil {
 			f.Connections = []Connection{}
 		}
 		return encodeJSON(f)
 	}
 	out := []byte(strings.ReplaceAll(starterYAML, "{{PORT}}", strconv.Itoa(port)))
+	if len(envFiles) > 0 {
+		out = bytes.Replace(out, []byte("# envFiles: [.env, .env.development]   # default: .env and .env.local"), []byte("envFiles: ["+strings.Join(envFiles, ", ")+"]"), 1)
+	}
 	for _, c := range conns {
 		var err error
 		if out, err = appended(out, c, false); err != nil {
@@ -222,14 +238,14 @@ const starterYAML = `# yaml-language-server: $schema=` + SchemaURL + `
 #
 # dbman config: the databases this project uses. Commit it.
 # Keep passwords in the environment: ${VAR} and ${VAR:-default} are filled in
-# from your shell or from .env when dbman runs.
+# from your shell, .env or .env.local when dbman runs.
 # Docs: https://github.com/MayR-Labs/dbman-go/blob/main/docs/config.md
 version: 1
 
 server:
   port: {{PORT}} # the next free port is used when this one is busy
 
-# envFiles: [.env, .env.local]   # default: .env, when there is one
+# envFiles: [.env, .env.development]   # default: .env and .env.local
 
 # dbman copies a SQLite database before each change, so you can undo it
 # snapshots:

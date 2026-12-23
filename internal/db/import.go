@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -47,8 +48,32 @@ func ReadData(r io.Reader, format string) (*Data, error) {
 	return nil, fmt.Errorf("unknown format %q (use csv or json)", format)
 }
 
+// keepCR hides the carriage returns inside quotes from the CSV reader, which
+// would drop them. They pass as a byte that no UTF-8 text has.
+type keepCR struct {
+	r      io.Reader
+	quoted bool
+}
+
+func (k *keepCR) Read(p []byte) (int, error) {
+	n, err := k.r.Read(p)
+	for i := range p[:n] {
+		switch p[i] {
+		case '"':
+			k.quoted = !k.quoted // twice for a quote inside a value
+		case '\r':
+			if k.quoted {
+				p[i] = 0xff
+			}
+		case 0xff:
+			p[i] = 0xfe // not UTF-8 either, so it is still refused
+		}
+	}
+	return n, err
+}
+
 func readCSV(r *bufio.Reader, format string) (*Data, error) {
-	cr := csv.NewReader(r)
+	cr := csv.NewReader(&keepCR{r: r})
 	cr.FieldsPerRecord = -1
 	if format == "tsv" {
 		cr.Comma = '\t'
@@ -88,6 +113,7 @@ func readCSV(r *bufio.Reader, format string) (*Data, error) {
 		}
 		row := make([]json.RawMessage, len(d.Columns))
 		for i, v := range rec {
+			v = strings.ReplaceAll(v, "\xff", "\r")
 			if !utf8.ValidString(v) {
 				line, _ := cr.FieldPos(i)
 				return nil, fmt.Errorf("line %d isn't UTF-8 text: save the file as UTF-8 first", line)
@@ -276,7 +302,7 @@ func (d *DB) infer(table string, data *Data) (Op, map[string]string) {
 		taken[c.Name] = true
 		m[f] = c.Name
 		fits := [5]bool{true, true, true, true, true}
-		filled, longest := false, 0
+		filled, fraction, longest := false, false, 0
 		seen := map[string]bool{}
 		for _, row := range data.Rows {
 			var x any
@@ -291,6 +317,7 @@ func (d *DB) infer(table string, data *Data) (Op, map[string]string) {
 				isBool = true
 			}
 			filled = true
+			fraction = fraction || strings.Contains(s, ".")
 			longest = max(longest, len(s))
 			seen[s] = true
 			for k, ok := range [5]bool{plainInt.MatchString(s), plainNum.MatchString(s) && len(s) <= 16, isBool || s == "true" || s == "false", dateLike.MatchString(s), dateLike.MatchString(s) || datetimeLike.MatchString(s)} {
@@ -305,6 +332,9 @@ func (d *DB) infer(table string, data *Data) (Op, map[string]string) {
 			for k, ok := range fits {
 				if ok {
 					c.Type = kinds[k]
+					if c.Type == "DATETIME" && fraction && d.Type() == "mysql" {
+						c.Type = "DATETIME(6)" // without it, MySQL rounds to whole seconds
+					}
 					break
 				}
 			}
@@ -469,6 +499,8 @@ func (d *DB) importer(in Import, data *Data, out *ImportPlan) builder {
 			w.noUndo("this database is too large to copy first")
 		case len(rows) > maxLogRows:
 			w.noUndo(fmt.Sprintf("it adds more than %d rows", maxLogRows))
+		case replaces(t):
+			w.noUndo("new rows of " + t.Name + " may take the place of others (ON CONFLICT REPLACE)")
 		}
 		if len(problems) > 0 {
 			return nil
@@ -489,7 +521,7 @@ func (d *DB) importer(in Import, data *Data, out *ImportPlan) builder {
 		}
 		d.recount(w, t, rows)
 		if in.Create && d.Type() == "mysql" {
-			w.run = d.runThenDrop(t)
+			w.run = d.runThenDrop(t, creates)
 		}
 		w.record = w.sql()
 		if n := creates + 3; len(w.record) > n {
@@ -523,7 +555,7 @@ func (d *DB) batches(t *Table, rows []importRow, w *work) error {
 			return
 		}
 		s := d.insertSQL(t, set, names, []string{"\x00"}, false)
-		w.Statements = append(w.Statements, Statement{SQL: strings.Replace(s, "(\x00)", "\n  "+strings.Join(tuples, ",\n  "), 1)})
+		w.Statements = append(w.Statements, Statement{SQL: strings.Replace(s, "(\x00)", "\n  "+strings.Join(tuples, ",\n  "), 1), rows: int64(len(tuples))})
 		tuples = nil
 	}
 	size := 0
@@ -543,7 +575,7 @@ func (d *DB) batches(t *Table, rows []importRow, w *work) error {
 			names, set, last, size = cols, r, key, 0
 		}
 		if len(cols) == 0 {
-			w.Statements = append(w.Statements, Statement{SQL: d.insertSQL(t, nil, nil, nil, false)})
+			w.Statements = append(w.Statements, Statement{SQL: d.insertSQL(t, nil, nil, nil, false), rows: 1})
 			last = "\x00"
 			continue
 		}
@@ -568,20 +600,48 @@ func (d *DB) recount(w *work, t *Table, rows []importRow) {
 	}
 }
 
-// runThenDrop runs the statements of an import into a new table. MySQL keeps
-// the table even if the rows then fail, so it is dropped again.
-func (d *DB) runThenDrop(t *Table) func(context.Context, session, *work) error {
+// runThenDrop runs the statements of an import into a new table, which the
+// first few make. MySQL keeps the table even if the rows then fail, so it is
+// dropped again.
+func (d *DB) runThenDrop(t *Table, creates int) func(context.Context, session, *work) error {
 	return func(ctx context.Context, s session, w *work) error {
+		made := false
 		for i, st := range w.Statements {
-			if _, err := s.exec(ctx, st.SQL); err != nil {
-				if i > 0 {
-					_, _ = s.exec(context.WithoutCancel(ctx), "DROP TABLE "+d.e.rel(t))
-				}
-				return err
+			err := runStatement(ctx, s, st)
+			if err == nil && i == creates-1 {
+				made = true
+				// that ended the transaction: start one for the rows
+				_, err = s.exec(ctx, "START TRANSACTION")
 			}
+			if err == nil {
+				continue
+			}
+			if made {
+				s.rollback()
+				if derr := d.dropNew(t); derr != nil {
+					return fmt.Errorf("%w. The new table %s is still there, with no rows: %w", err, t.Name, derr)
+				}
+			}
+			return err
 		}
 		return nil
 	}
+}
+
+// dropNew uses a connection of its own: when the caller has left, the one that
+// made the table is closed
+func (d *DB) dropNew(t *Table) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	s, err := d.e.write(ctx)
+	if err != nil {
+		return err
+	}
+	defer s.rollback()
+	if _, err := s.exec(ctx, "DROP TABLE "+d.e.rel(t)); err != nil {
+		return err
+	}
+	return s.commit(ctx)
 }
 
 // PlanImport previews an import
@@ -630,6 +690,9 @@ func (d *DB) InsertAll(ctx context.Context, what string, ins []Insert) (*Saved, 
 			t := sc.Table(in.Table)
 			if t == nil {
 				return fmt.Errorf("there is no table named %q", in.Table)
+			}
+			if replaces(t) {
+				w.noUndo("new rows of " + t.Name + " may take the place of others (ON CONFLICT REPLACE)")
 			}
 			var rows []importRow
 			defer func() { d.recount(w, t, rows) }() // once every row is in

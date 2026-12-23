@@ -112,3 +112,18 @@ export function Sql({ text, hide }) {
 }
 
 export const maskSql = (s) => s.replace(/'(?:[^']|'')*'?/g, "'••••'")
+
+// indentJSON lays JSON out over lines without reading its numbers: JavaScript
+// would round long ones, and turn 1.10 into 1.1
+export function indentJSON(s) {
+  JSON.parse(s) // says what is wrong with it
+  const parts = s.match(/"(?:[^"\\]|\\.)*"|[[\]{},:]|[^\s[\]{},:"]+/g)
+  let out = '', deep = 0
+  const line = () => '\n' + '  '.repeat(deep)
+  parts.forEach((p, i) => {
+    if (p === '{' || p === '[') { out += p; if (!/^[}\]]$/.test(parts[i + 1])) { deep++; out += line() } }
+    else if (p === '}' || p === ']') { if (!/^[{[]$/.test(parts[i - 1])) { deep--; out += line() } out += p }
+    else out += p === ',' ? p + line() : p === ':' ? ': ' : p
+  })
+  return out
+}

@@ -55,6 +55,8 @@ type Entry struct {
 	Log       json.RawMessage `json:"-"` // the rows' earlier values, when there is no copy
 	Branch    string          `json:"branch,omitempty"`
 	Reason    string          `json:"reason,omitempty"` // why it can't be undone
+
+	to int64 // where going back moves the head
 }
 
 // Store is the open state database
@@ -199,8 +201,20 @@ func (s *Store) NewCopy(db string) (string, error) {
 	return f.Name(), f.Close()
 }
 
+// ErrMoved means the history changed since it was read
+var ErrMoved = errors.New("another dbman changed this database just now: try again")
+
+// AddBack records going back and moves the head with it. from is the head it
+// was decided on, which must still be the head.
+func (s *Store) AddBack(e *Entry, label string, from, to int64) error {
+	e.Kind, e.to = Back, to
+	return s.add(e, label, &from)
+}
+
 // Add records an entry. A change becomes the new head.
-func (s *Store) Add(e *Entry, label string) error {
+func (s *Store) Add(e *Entry, label string) error { return s.add(e, label, nil) }
+
+func (s *Store) add(e *Entry, label string, from *int64) error {
 	if e.At.IsZero() {
 		e.At = time.Now()
 	}
@@ -223,6 +237,9 @@ func (s *Store) Add(e *Entry, label string) error {
 	if err := tx.QueryRow("SELECT head FROM heads WHERE db = ?", e.DB).Scan(&e.Parent); err != nil {
 		return err
 	}
+	if from != nil && *from != e.Parent {
+		return ErrMoved
+	}
 	res, err := tx.Exec("INSERT INTO entries (db, at, what, kind, parent, sql, down, structure, file, size, log, branch, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 		e.DB, e.At.UnixMilli(), e.What, e.Kind, e.Parent, string(q), string(down), e.Structure, e.File, e.Size, []byte(e.Log), e.Branch, e.Reason)
 	if err != nil {
@@ -231,26 +248,25 @@ func (s *Store) Add(e *Entry, label string) error {
 	if e.ID, err = res.LastInsertId(); err != nil {
 		return err
 	}
-	if e.Kind == Change {
-		if _, err := tx.Exec("UPDATE heads SET head = ? WHERE db = ?", e.ID, e.DB); err != nil {
-			return err
-		}
+	head := e.Parent
+	switch {
+	case e.Kind == Change:
+		head = e.ID
+	case from != nil:
+		head = e.to
+	}
+	if _, err := tx.Exec("UPDATE heads SET head = ? WHERE db = ?", head, e.DB); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
 
 // Cancel removes an entry whose change didn't go through
 func (s *Store) Cancel(e *Entry) {
-	if e.Kind == Change {
-		_, _ = s.db.Exec("UPDATE heads SET head = ? WHERE db = ? AND head = ?", e.Parent, e.DB, e.ID)
+	if e.Kind == Back {
+		_, _ = s.db.Exec("UPDATE heads SET head = ? WHERE db = ? AND head = ?", e.Parent, e.DB, e.to)
 	}
 	_ = s.Delete(e.DB, e.ID)
-}
-
-// SetHead moves a database's head
-func (s *Store) SetHead(db string, head int64) error {
-	_, err := s.db.Exec("UPDATE heads SET head = ? WHERE db = ?", head, db)
-	return err
 }
 
 // Head returns the newest change that still applies, or 0
@@ -328,17 +344,35 @@ func (s *Store) Entry(db string, id int64) (*Entry, error) {
 	return e, err
 }
 
-// Delete removes an entry and its copy
+// Delete removes an entry and its copy. What came after it then follows what
+// came before it, so the changes that still apply stay known.
 func (s *Store) Delete(db string, id int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	var file string
-	err := s.db.QueryRow("SELECT file FROM entries WHERE db = ? AND id = ?", db, id).Scan(&file)
+	var parent int64
+	err = tx.QueryRow("SELECT file, parent FROM entries WHERE db = ? AND id = ?", db, id).Scan(&file, &parent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNoEntry
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := s.db.Exec("DELETE FROM entries WHERE db = ? AND id = ?", db, id); err != nil {
+	for _, q := range []string{
+		"UPDATE entries SET parent = ? WHERE db = ? AND parent = ?",
+		"UPDATE heads SET head = ? WHERE db = ? AND head = ?",
+	} {
+		if _, err := tx.Exec(q, parent, db, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("DELETE FROM entries WHERE db = ? AND id = ?", db, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	return s.removeCopy(file)

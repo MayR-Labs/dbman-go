@@ -131,16 +131,22 @@ func openOnly(ctx context.Context, conns []config.Connection, create []bool) err
 		return err
 	}
 	defer done()
-	_ = ws.Keep(nil)
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
+	names := make([]string, len(conns))
 	for i, c := range conns {
 		if c.Type == config.SQLite {
 			c.Path = absolute(dir, c.Path) // the project may be another folder
 		}
-		name := ws.AddTemp(c, create[i])
+		names[i] = ws.AddTemp(c, create[i])
+	}
+	if err := ws.Keep(names); err != nil {
+		return err
+	}
+	for i, name := range names {
+		c := conns[i]
 		if _, err := ws.DB(ctx, name); err != nil {
 			return fmt.Errorf("can't open %s: %w", c.Display(), err)
 		}

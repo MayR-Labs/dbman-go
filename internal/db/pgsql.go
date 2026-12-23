@@ -54,6 +54,8 @@ func openPgSQL(ctx context.Context, c config.Connection, readOnly bool) (engine,
 	if cfg.ConnConfig.ConnectTimeout == 0 {
 		cfg.ConnConfig.ConnectTimeout = 10 * time.Second
 	}
+	// the options may name another server than the address does
+	to.host, to.port = cfg.ConnConfig.Host, strconv.Itoa(int(cfg.ConnConfig.Port))
 	if cfg.ConnConfig.Database != "" {
 		to.database = cfg.ConnConfig.Database
 	}
@@ -139,6 +141,8 @@ func (e *pgEngine) write(ctx context.Context) (session, error) {
 }
 
 func (s *pgSession) writes() bool { return s.write }
+
+func (s *pgSession) taint() { s.dirty = true }
 
 func (s *pgSession) end() {
 	if s.conn == nil {
