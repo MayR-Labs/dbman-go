@@ -12,7 +12,18 @@ dbman init             # or list the project's databases in dbman.yaml…
 dbman                  # …and open them all
 ```
 
-<p align="center"><img src="docs/assets/screenshots/rows.png" alt="The rows of a table, with two edited cells waiting to be saved" width="860"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/rows.png" alt="The rows of a table, with two edited cells waiting to be saved" width="860"></p>
+
+<table>
+<tr>
+<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/review.png"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/review.png" alt="The review dialog: two UPDATE statements, and a note that a snapshot is taken first" width="100%"></a><br><b>See the SQL before it runs</b><br><sub>Edits wait until you have read them as SQL.</sub></td>
+<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/snapshots.png"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/snapshots.png" alt="The snapshots page: three changes and a named snapshot, each with a button to go back" width="100%"></a><br><b>Undo it if you were wrong</b><br><sub>Every change is in the list, and you can go back wherever undo works.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/sql.png"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/sql.png" alt="The SQL editor in dark mode, with a query's result as a bar chart" width="100%"></a><br><b>Query it and chart it</b><br><sub>With completion, history and queries saved in your repo.</sub></td>
+<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/production.png"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/production.png" alt="A production database under a red bar that says it is read-only until you unlock it" width="100%"></a><br><b>Production stays locked</b><br><sub>Nothing changes until you type its name.</sub></td>
+</tr>
+</table>
 
 ---
 
@@ -143,27 +154,31 @@ dbman --version
 
 ## 🖥️ The Web UI
 
-**Rows.** Search, filter, sort and page through a table. Double-click a cell or press `Enter` to edit, `Delete` for NULL, `Space` to select rows and change them together. Links to other tables work in both directions. Every row opens in a drawer with room for long text, JSON and images.
+**Rows.** Search, filter, sort and page through a table. Double-click a cell or press `Enter` to edit, `Delete` for NULL, `Space` to select rows and change them together. Links to other tables work in both directions. Every row opens in a drawer with room for long text, JSON and images, and the rows that link to it.
 
-**Review and save** shows what your edits come to:
+<p align="center"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/details.png" alt="A customer open in the row drawer, with every field and a link to their eleven orders" width="860"></p>
 
-<p align="center"><img src="docs/assets/screenshots/review.png" alt="The review dialog: two UPDATE statements, and a note that a snapshot is taken first" width="860"></p>
+**Review and save** shows the exact SQL your edits come to, and whether undo will work, before anything runs.
 
 **Structure.** Create, rename, empty and drop tables; add, rename and drop columns; manage indexes and foreign keys. Then turn the changes into a migration file for plain SQL, goose, golang-migrate or Laravel. Changing an existing column's type isn't supported yet.
 
-**SQL editor.** Completion for your tables and columns, history, Explain, and charts of the result. Saved queries are `.sql` files in `.dbman/queries`, so they are shared and reviewed like code. SQL that changes data is shown for review first.
+<p align="center"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/structure.png" alt="The structure of the orders table: its columns with their rules, its link to customers and its index" width="860"></p>
 
-<p align="center"><img src="docs/assets/screenshots/sql.png" alt="The SQL editor in dark mode, with a query's result as a bar chart" width="860"></p>
+**SQL editor.** Completion for your tables and columns, history, Explain, and charts of the result. Saved queries are `.sql` files in `.dbman/queries`, so they are shared and reviewed like code. SQL that changes data is shown for review first.
 
 **Snapshots.** Every change and every copy, newest first, with the SQL that ran. Undo the last one, or go back to any of them.
 
-<p align="center"><img src="docs/assets/screenshots/snapshots.png" alt="The snapshots page: three changes and a named snapshot, each with a button to go back" width="860"></p>
-
 **Diagram** draws the tables and their links. **Import** adds a CSV or JSON file, with a preview and column matching. Drop a SQLite file anywhere on the page to open it.
+
+<p align="center"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/diagram.png" alt="A diagram of seven tables and the links between them" width="860"></p>
+
+**Jump anywhere.** `Cmd/Ctrl+K` finds tables, databases and actions as you type.
+
+<p align="center"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/palette.png" alt="The command palette, with the tables that match the letters or" width="860"></p>
 
 **Your way.** Pick from six accent colours, and light, dark or your system's mode. It works on a narrow window too.
 
-<p align="center"><img src="docs/assets/screenshots/diagram.png" alt="A diagram of seven tables and the links between them" width="600">&nbsp;&nbsp;<img src="docs/assets/screenshots/mobile.png" alt="The rows of a table in a narrow window" width="200"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/settings.png" alt="The settings in dark mode, with six accent colours to pick from" width="600">&nbsp;&nbsp;<img src="https://raw.githubusercontent.com/MayR-Labs/dbman-go/main/docs/assets/screenshots/mobile.png" alt="The rows of a table in a narrow window" width="188"></p>
 
 ---
 
