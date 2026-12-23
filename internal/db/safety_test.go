@@ -101,6 +101,7 @@ func TestReplacedFile(t *testing.T) {
 			get(t, d, "SELECT 1")
 			for _, x := range []string{"", "-wal", "-shm"} {
 				if err := os.Remove(path + x); err != nil && !errors.Is(err, os.ErrNotExist) {
+					d.Close()
 					t.Skip("this system keeps open files:", err)
 				}
 			}

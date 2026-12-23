@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -95,7 +96,7 @@ server:
 				}
 				got = got[i+len(strings.TrimRight(l, "\r")):]
 			}
-			if st, _ := os.Stat(p); st.Mode().Perm() != 0o640 {
+			if st, _ := os.Stat(p); st.Mode().Perm() != 0o640 && runtime.GOOS != "windows" {
 				t.Errorf("mode changed to %v", st.Mode())
 			}
 			if err := Add(p, Connection{Name: "NEW", Type: SQLite, Path: "x"}); err == nil {

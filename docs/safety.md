@@ -34,7 +34,7 @@ Undoing is a change like any other: it is in the history, and it can be reversed
 
 Putting a copy of a SQLite database back also removes whatever your app or anyone else wrote after it. dbman notices when that would happen, says so, and copies the current state first, so you can return to it. On the command line, `dbman undo` refuses in this case unless you add `--force`.
 
-When a database file is deleted and made again while dbman has it open, as a "reset the database" script does, dbman opens the new file. It never writes to the old one.
+When a database file is deleted and made again while dbman has it open, as a "reset the database" script does, dbman opens the new file. It never writes to the old one. Windows doesn't let anything delete a file that is open, so stop dbman there before running such a script.
 
 ## Snapshots
 
