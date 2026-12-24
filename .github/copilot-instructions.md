@@ -4,7 +4,8 @@
 
 dbman is a Go CLI with a web UI for the databases a project uses: SQLite,
 PostgreSQL, MySQL and MariaDB. `dbman.yaml` lists them and is committed.
-`dbman` serves the UI on this computer; the other commands do the same work in
+`dbman` serves the UI on this computer, from one process in the background for
+all projects; the other commands do the same work in
 the terminal. Its promise is safety: people see the exact SQL before it runs,
 it runs completely or not at all, and undo is offered only where it works. See
 README.md and docs/.
@@ -15,7 +16,9 @@ README.md and docs/.
 dbman-go/
 ├── cmd/                 # Cobra commands only: parse flags, prompt, call internal/, print
 │   ├── root.go          # root command, --non-interactive, CI → non-interactive
-│   ├── run.go           # serve the UI (also sqlite, pgsql and mysql)
+│   ├── run.go           # open a project in the UI (also sqlite, pgsql and mysql)
+│   ├── daemon.go        # status, stop, and the hidden commands of the background process
+│   ├── app.go           # the Mac app: making it, asking about it, what its windows need
 │   ├── target.go        # which database, the production lock, confirmations
 │   ├── prompt.go        # numbered-list prompts on stderr
 │   ├── output.go        # emoji + color helpers (stderr)
@@ -25,8 +28,12 @@ dbman-go/
 │   ├── scan/            # finds SQLite files and .env database settings, for init
 │   ├── db/              # everything done to a database (see below)
 │   ├── state/           # settings, history, copies: SQLite in the user's config folder
-│   ├── workspace/       # the databases of one run: opening, production locks, Git branches
+│   ├── workspace/       # the databases of one project: opening, production locks, Git branches
+│   ├── daemon/          # the one process in the background: starting, finding, stopping it
+│   ├── shell/           # the variables of a terminal
 │   ├── server/          # HTTP: token, Host and Origin checks, CSP, the JSON API
+│   │                    # (daemon.go: home screen and dbman itself; project.go: one project)
+│   ├── app/             # the Mac app: AppKit windows through purego, putting the .app together
 │   ├── web/             # the embedded UI (dist/ built from ui/)
 │   ├── queries/         # .dbman/queries/*.sql
 │   ├── migrate/         # structure changes → migration files
@@ -70,6 +77,8 @@ to rows touches (cascades, triggers) and so whether it can be undone;
   never hang on a prompt.
 - Status goes to **stderr**; stdout is for results.
 - Files are written with `utils.WriteFileAtomic`.
+- The background process has no variables of its own. A project gets those of the
+  terminal that opened it: read them from `config.Env`, never `os.Getenv`.
 - Keep dependencies pure Go (no cgo).
 - Tests never touch a real database or the user's config folder: use
   `t.TempDir()` and `DBMAN_HOME`.
@@ -88,7 +97,9 @@ icons, logo), `ui.js` (buttons, dialogs, fields), `shell.js` (sidebar, tabs,
 banners, palette), `rows.js` (the grid), `dialogs.js` (review, cell, bulk edit,
 export…), `import.js`, `structure.js`, `sql.js` with `editor.js` (CodeMirror)
 and `chart.js`, `diagram.js`, `history.js` (snapshots, migrations),
-`databases.js`, `settings.js` and `main.js` (routing, keys). The CSP forbids inline styles in HTML strings; set
+`databases.js`, `settings.js`, `home.js` (projects), `native.js` and `menus.js`
+(what the Mac app does for a page, and its menus) and `main.js` (routing, keys).
+A project's page is at `/p/<id>/`: `api()` asks its own API, `top()` dbman's. The CSP forbids inline styles in HTML strings; set
 `style` through Preact.
 
 ## Coding standards

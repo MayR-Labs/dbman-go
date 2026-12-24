@@ -41,7 +41,7 @@ connections:
 | Field | Default | |
 | :-- | :-- | :-- |
 | `version` | required | `1` |
-| `server.port` | `4050` | Tried first. When it is busy, the next free port is used. |
+| `server.port` | `4050` | Tried first when dbman starts from this project. When it is busy, the next free port is used. One dbman serves all projects, so a project that is opened later uses the port it has. |
 | `envFiles` | `[.env, .env.local]` | Files that variables come from, relative to the config. Later files win, and one that isn't there is skipped. |
 | `connections` | required | The databases, below. The list may be empty. |
 

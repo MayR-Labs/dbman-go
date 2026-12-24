@@ -40,7 +40,7 @@ Without a terminal, or with --yes, everything found is added.`,
 		var conns []config.Connection
 		var envFiles []string
 		if !initNoScan {
-			found := scan.Project(".", db.IsOpen)
+			found := scan.Project(".", db.Closed)
 			if len(found) > 0 {
 				info("Found in this project:")
 				for i, f := range found {

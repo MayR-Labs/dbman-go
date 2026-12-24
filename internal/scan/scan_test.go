@@ -63,7 +63,13 @@ DB_PASSWORD=hunter2
 func TestOpenFilesAreNotRead(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, "a.db", "unreadable as SQLite, but open")
-	if n := len(Files(dir, func(string) bool { return true })); n != 1 {
+	if n := len(Files(dir, func(p string, read func()) bool {
+		if true {
+			return false
+		}
+		read()
+		return true
+	})); n != 1 {
 		t.Errorf("listed %d", n)
 	}
 }
@@ -92,7 +98,7 @@ func TestNeedsEnvFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		env, err := f.LoadEnv(dir)
+		env, err := f.LoadEnv(dir, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

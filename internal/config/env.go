@@ -8,34 +8,72 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/MayR-Labs/dbman-go/internal/utils"
 )
 
-// Env looks variables up in the process first, then in the .env files
-type Env map[string]string
+// Env looks variables up in the terminal's first, then in the .env files
+type Env struct {
+	terminal map[string]string
+	files    map[string]string
+}
+
+// NewEnv makes an Env on top of the variables of a terminal, as os.Environ
+// lists them. dbman runs in the background for several projects, and each was
+// opened from a terminal of its own. nil means this process's own.
+func NewEnv(environ []string) Env {
+	if environ == nil {
+		environ = os.Environ()
+	}
+	e := Env{map[string]string{}, map[string]string{}}
+	for _, kv := range environ {
+		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
+			e.terminal[envName(k)] = v
+		}
+	}
+	return e
+}
+
+// envName is a variable's name in the terminal. On Windows case doesn't count.
+func envName(n string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToUpper(n)
+	}
+	return n
+}
 
 // Get returns a variable's value
 func (e Env) Get(name string) (string, bool) {
-	if v, ok := os.LookupEnv(name); ok {
+	if v, ok := e.Terminal(name); ok {
 		return v, true
 	}
-	v, ok := e[name]
+	v, ok := e.files[name]
 	return v, ok
 }
+
+// Terminal returns a variable's value in the terminal
+func (e Env) Terminal(name string) (string, bool) {
+	v, ok := e.terminal[envName(name)]
+	return v, ok
+}
+
+// File returns a variable's value in the .env files, or ""
+func (e Env) File(name string) string { return e.files[name] }
 
 // DefaultEnvFiles are read when the config names none
 var DefaultEnvFiles = []string{".env", ".env.local"}
 
 // LoadEnv reads the config's env files, relative to dir. Later files win. One
 // that isn't there is left out, because such files are often not committed.
-func (f *File) LoadEnv(dir string) (Env, error) {
+// environ is what NewEnv takes.
+func (f *File) LoadEnv(dir string, environ []string) (Env, error) {
 	files := DefaultEnvFiles
 	if f != nil && len(f.EnvFiles) > 0 {
 		files = f.EnvFiles
 	}
-	env := Env{}
+	env := NewEnv(environ)
 	for _, name := range files {
 		p := name
 		if !filepath.IsAbs(p) {
@@ -46,7 +84,7 @@ func (f *File) LoadEnv(dir string) (Env, error) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("env file: %w", err)
+			return env, fmt.Errorf("env file: %w", err)
 		}
 		ParseDotenv(string(data), env)
 	}
@@ -66,13 +104,13 @@ func ParseDotenv(s string, into Env) {
 		v := m[2]
 		if v != "" && v[0] == '\'' {
 			if end := strings.IndexByte(v[1:], '\''); end >= 0 {
-				into[m[1]] = v[1 : end+1]
+				into.files[m[1]] = v[1 : end+1]
 				continue
 			}
 		}
 		if v != "" && v[0] == '"' {
 			if q, ok := unquote(v); ok {
-				into[m[1]] = expandKnown(q, into)
+				into.files[m[1]] = expandKnown(q, into)
 				continue
 			}
 		}
@@ -81,7 +119,7 @@ func ParseDotenv(s string, into Env) {
 		} else if i := strings.Index(v, " #"); i >= 0 {
 			v = v[:i]
 		}
-		into[m[1]] = expandKnown(strings.TrimSpace(v), into)
+		into.files[m[1]] = expandKnown(strings.TrimSpace(v), into)
 	}
 }
 

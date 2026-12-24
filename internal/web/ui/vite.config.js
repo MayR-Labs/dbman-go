@@ -4,7 +4,7 @@ import { defineConfig } from 'vite'
 // carry no hash: a rebuild with the same lockfile gives the same files, and
 // CI can check that dist is up to date.
 export default defineConfig({
-  base: './',
+  base: '/', // the same files serve / and /p/<project>/
   build: {
     outDir: '../dist',
     emptyOutDir: true,

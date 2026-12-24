@@ -41,6 +41,7 @@ type Workspace struct {
 	path    string // the config file, or "" without one
 	seen    time.Time
 	file    *config.File
+	environ []string // the variables of the terminal it was opened from, or nil for this process's
 	env     config.Env
 	bad     error // why the config file can't be used right now
 	entries []*entry
@@ -84,11 +85,17 @@ type Status struct {
 // Open reads the project in dir. path is its config file; an empty path looks
 // for one and is fine without.
 func Open(dir, path string, store *state.Store) (*Workspace, error) {
+	return OpenFrom(nil, dir, path, store)
+}
+
+// OpenFrom is Open for a project that was opened from another terminal, whose
+// variables are in environ
+func OpenFrom(environ []string, dir, path string, store *state.Store) (*Workspace, error) {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return nil, err
 	}
-	w := &Workspace{Dir: dir, Store: store, now: time.Now}
+	w := &Workspace{Dir: dir, Store: store, environ: environ, now: time.Now}
 	if path == "" {
 		if path, err = config.Find(dir); err != nil && !errors.Is(err, config.ErrNotFound) {
 			return nil, err
@@ -119,7 +126,7 @@ func (w *Workspace) load() error {
 			return err
 		}
 	}
-	env, err := f.LoadEnv(w.Dir)
+	env, err := f.LoadEnv(w.Dir, w.environ)
 	if err != nil {
 		return err
 	}
@@ -165,6 +172,7 @@ func (e *entry) close() {
 		e.open.Close()
 		e.open = nil
 	}
+	e.err = nil
 }
 
 // Reload reads the config file again if it changed. A file that can't be read
@@ -184,6 +192,46 @@ func (w *Workspace) Reload() error {
 	}
 	w.bad = w.load()
 	return w.bad
+}
+
+// Renew reads the config and .env files again, and takes over the variables of
+// the terminal the project was opened from this time (nil keeps those it has).
+// A database that is somewhere else now, or has another password, is opened
+// again.
+func (w *Workspace) Renew(environ []string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if environ != nil {
+		w.environ = environ
+	}
+	if w.path == "" {
+		if p, err := config.Find(w.Dir); err == nil {
+			w.path = p
+		}
+	}
+	was := w.env
+	if w.bad = w.load(); w.bad != nil {
+		return w.bad
+	}
+	for _, e := range w.entries {
+		a, err1 := e.conn.Resolve(w.Dir, was)
+		b, err2 := e.conn.Resolve(w.Dir, w.env)
+		if err1 != nil || err2 != nil || !reflect.DeepEqual(a, b) {
+			go e.close()
+		}
+	}
+	return nil
+}
+
+// Rest closes the databases until one is used again, so that a project nobody
+// looks at holds no files or connections. Nothing may be using them.
+func (w *Workspace) Rest() {
+	w.mu.Lock()
+	entries := slices.Clone(w.entries)
+	w.mu.Unlock()
+	for _, e := range entries {
+		e.close()
+	}
 }
 
 // Path is the config file, or ""
@@ -488,7 +536,7 @@ func (w *Workspace) DB(ctx context.Context, name string) (*db.DB, error) {
 	if err == nil {
 		octx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		e.open, err = db.Open(octx, c, db.Options{Create: e.create, Limits: limits, Store: w.Store, Branch: func() string { return git.Branch(dir) }})
+		e.open, err = db.Open(octx, c, db.Options{Create: e.create, Limits: limits, Store: w.Store, Env: env.Terminal, Branch: func() string { return git.Branch(dir) }})
 	}
 	e.err, e.tried = err, time.Now()
 	if err != nil {

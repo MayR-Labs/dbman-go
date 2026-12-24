@@ -29,10 +29,43 @@ type pgEngine struct {
 	readOnly bool
 }
 
-func openPgSQL(ctx context.Context, c config.Connection, readOnly bool) (engine, string, error) {
+// pgVariables are what psql and other programs read from the environment, and
+// the options they stand for
+var pgVariables = map[string]string{
+	"PGPASSFILE": "passfile", "PGSSLMODE": "sslmode", "PGSSLKEY": "sslkey", "PGSSLCERT": "sslcert",
+	"PGSSLCERTMODE": "sslcertmode", "PGSSLROOTCERT": "sslrootcert", "PGSSLPASSWORD": "sslpassword", "PGSSLSNI": "sslsni",
+	"PGSSLNEGOTIATION": "sslnegotiation", "PGCONNECT_TIMEOUT": "connect_timeout", "PGTARGETSESSIONATTRS": "target_session_attrs",
+	"PGSERVICE": "service", "PGSERVICEFILE": "servicefile", "PGTZ": "timezone", "PGOPTIONS": "options",
+	"PGMINPROTOCOLVERSION": "min_protocol_version", "PGMAXPROTOCOLVERSION": "max_protocol_version",
+	"PGCHANNELBINDING": "channel_binding", "PGREQUIREAUTH": "require_auth",
+}
+
+// fill adds what the environment says and the address doesn't. The library
+// only looks at this process's own, which isn't the terminal's.
+func (t *target) fill(env func(string) (string, bool)) {
+	if v, ok := env("PGUSER"); ok && t.user == "" && !t.params.Has("user") {
+		t.user = v
+	}
+	if v, ok := env("PGDATABASE"); ok && t.database == "" && !t.params.Has("dbname") && !t.params.Has("database") {
+		t.database = v
+	}
+	if v, ok := env("PGPASSWORD"); ok && t.password == "" && !t.params.Has("password") {
+		t.password = v
+	}
+	for name, option := range pgVariables {
+		if v, ok := env(name); ok && v != "" && !t.params.Has(option) {
+			t.params.Set(option, v)
+		}
+	}
+}
+
+func openPgSQL(ctx context.Context, c config.Connection, readOnly bool, env func(string) (string, bool)) (engine, string, error) {
 	to, err := targetOf(c, "5432")
 	if err != nil {
 		return nil, "", err
+	}
+	if env != nil {
+		to.fill(env)
 	}
 	u := url.URL{Scheme: "postgres", Host: to.addr(), Path: "/" + to.database, RawQuery: to.params.Encode()}
 	if to.user != "" {

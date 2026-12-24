@@ -5,6 +5,7 @@ import { S, draw, say, open, menu, locked, guard, auto, set, act, tableOf, linkO
 import { show, text, isNumber, isLong, isObj, editable, oneLine } from './values.js'
 import { B, Head, Pill, Seg, Switch, Failure, Empty, copy } from './ui.js'
 import { toggleAuto } from './shell.js'
+import { native, ask } from './native.js'
 
 export const ops = [['contains', 'contains'], ['=', 'is'], ['!=', 'isn’t'], ['<', 'is less than'], ['<=', 'is at most'], ['>', 'is more than'], ['>=', 'is at least'], ['starts', 'starts with'], ['ends', 'ends with'], ['null', 'is NULL'], ['notnull', 'isn’t NULL']]
 const opText = Object.fromEntries(ops)
@@ -224,7 +225,7 @@ export function Grid({ t, table }) {
   }
   const paste = async () => {
     let s
-    try { s = await navigator.clipboard.readText() } catch { return say('Your browser blocked pasting. Press Enter to edit, then paste.') }
+    try { s = native ? await ask('paste') : await navigator.clipboard.readText() } catch { return say('Your browser blocked pasting. Press Enter to edit, then paste.') }
     if (!guard(t.db) || !t.sel) return
     const [r, c] = t.sel
     const block = s.includes('\t') ? s.replace(/\r?\n$/, '').split(/\r?\n/).map((x) => x.split('\t')) : [[s]]

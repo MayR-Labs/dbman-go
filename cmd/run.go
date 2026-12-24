@@ -6,15 +6,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 
 	"github.com/spf13/cobra"
 
 	"github.com/MayR-Labs/dbman-go/internal/config"
+	"github.com/MayR-Labs/dbman-go/internal/daemon"
 	"github.com/MayR-Labs/dbman-go/internal/server"
 	"github.com/MayR-Labs/dbman-go/internal/state"
 	"github.com/MayR-Labs/dbman-go/internal/utils"
@@ -34,8 +33,12 @@ var runCmd = &cobra.Command{
 	Use:   "run [name...]",
 	Short: "Open the web UI with the project's databases (plain `dbman` does the same)",
 	Long: `Open the web UI with the databases in dbman.yaml, or only the named ones.
-It listens on this computer only. The default port is 4050; when that is busy,
-the next free one is used, so several can run at once.`,
+In your home folder it shows the projects you opened before.
+
+dbman runs in the background, once, for all your projects, and only this
+computer can reach it. Running it again opens another project beside the ones
+that are open. ` + "`dbman stop`" + ` ends it. The default port is 4050; when that is busy,
+the next free one is used.`,
 	Example: `  dbman
   dbman run shop analytics
   dbman run --port 5000 --no-open`,
@@ -46,20 +49,36 @@ the next free one is used, so several can run at once.`,
 }
 
 func runProject(cmd *cobra.Command, args []string) error {
-	ws, done, err := project()
-	if err != nil {
-		return err
-	}
-	defer done()
-	if len(args) > 0 {
-		if err := ws.Keep(args); err != nil {
+	if len(args) == 0 && configPath == "" && atHome() {
+		c, err := connect(cmd.Context(), runPort)
+		if err != nil {
 			return err
 		}
+		l, err := c.Ask(cmd.Context(), "/")
+		if err != nil {
+			return err
+		}
+		success("dbman %s: your projects", Version)
+		return visit(l)
 	}
-	if ws.Path() == "" {
-		info("No dbman.yaml here. Add a database in the browser, or run `dbman init`.")
+	return show(cmd.Context(), server.Saved{Names: args})
+}
+
+// atHome reports whether this is the person's home folder, which is no
+// project unless it has a config file
+func atHome() bool {
+	dir, err := os.Getwd()
+	home, herr := os.UserHomeDir()
+	if err != nil || herr != nil {
+		return false
 	}
-	return serve(cmd.Context(), ws)
+	a, err1 := os.Stat(dir)
+	b, err2 := os.Stat(home)
+	if err1 != nil || err2 != nil || !os.SameFile(a, b) {
+		return false
+	}
+	_, err = config.Find(dir)
+	return errors.Is(err, config.ErrNotFound)
 }
 
 var sqliteCmd = &cobra.Command{
@@ -126,32 +145,18 @@ var (
 
 // openOnly opens databases that needn't be in dbman.yaml
 func openOnly(ctx context.Context, conns []config.Connection, create []bool) error {
-	ws, done, err := project()
-	if err != nil {
-		return err
-	}
-	defer done()
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
-	names := make([]string, len(conns))
+	add := make([]server.Added, len(conns))
 	for i, c := range conns {
 		if c.Type == config.SQLite {
 			c.Path = absolute(dir, c.Path) // the project may be another folder
 		}
-		names[i] = ws.AddTemp(c, create[i])
+		add[i] = server.Added{Connection: c, Create: create[i]}
 	}
-	if err := ws.Keep(names); err != nil {
-		return err
-	}
-	for i, name := range names {
-		c := conns[i]
-		if _, err := ws.DB(ctx, name); err != nil {
-			return fmt.Errorf("can't open %s: %w", c.Display(), err)
-		}
-	}
-	return serve(ctx, ws)
+	return show(ctx, server.Saved{Add: add})
 }
 
 // project opens dbman's state and the databases of this folder. The caller
@@ -169,21 +174,61 @@ func project() (ws *workspace.Workspace, done func(), err error) {
 	return ws, func() { ws.Close(); st.Close() }, nil
 }
 
-// serve runs the web UI until it is stopped
-func serve(ctx context.Context, ws *workspace.Workspace) error {
-	port := runPort
-	if port == 0 {
-		port = ws.File().Port()
+func version() string { return strings.TrimPrefix(Version, "v") }
+
+// connect finds the dbman in the background or starts it. One left from before
+// an update is replaced, and the pages it had open go on with the new one.
+func connect(ctx context.Context, port int) (*daemon.Client, error) {
+	c, err := daemon.Find(ctx)
+	if err != nil {
+		return nil, err
 	}
-	srv := server.New(ws, strings.TrimPrefix(Version, "v"))
-	if err := srv.Listen(port); err != nil {
+	if c != nil && c.Version != version() {
+		if _, err := c.Stop(ctx, true); err != nil {
+			return nil, err
+		}
+		c = nil
+	}
+	if c == nil {
+		if c, err = daemon.Start(ctx, port); err != nil {
+			return nil, err
+		}
+		if port != 0 && c.Port != port {
+			info("Port %d is busy, so dbman uses %d.", port, c.Port)
+		}
+	} else if runPort != 0 && runPort != c.Port {
+		info("dbman is running on port %d already. To move it, run `dbman stop` first.", c.Port)
+	}
+	return c, nil
+}
+
+// show opens a project of this folder in the web UI
+func show(ctx context.Context, v server.Saved) error {
+	var err error
+	if v.Dir, err = os.Getwd(); err != nil {
 		return err
 	}
-	if srv.Port != srv.Wanted {
-		info("Port %d is busy, so this one uses %d.", srv.Wanted, srv.Port)
+	if configPath != "" {
+		if v.Config, err = filepath.Abs(configPath); err != nil {
+			return err
+		}
+		if _, err := os.Stat(v.Config); err != nil {
+			return err
+		}
 	}
-	success("dbman %s is running", Version)
-	for _, s := range ws.Status(ctx, true) {
+	c, err := connect(ctx, wantedPort(v))
+	if err != nil {
+		return err
+	}
+	o, err := c.Open(ctx, server.Request{Saved: v, Env: os.Environ(), Link: true})
+	if err != nil {
+		return err
+	}
+	if o.File == "" && len(v.Add) == 0 {
+		info("No dbman.yaml here. Add a database in the browser, or run `dbman init`.")
+	}
+	success("dbman %s: %s", Version, o.Name)
+	for _, s := range o.DBs {
 		note := ""
 		switch {
 		case s.Missing:
@@ -197,18 +242,46 @@ func serve(ctx context.Context, ws *workspace.Workspace) error {
 		}
 		plain("   %-14s %s  %s", s.Name, s.Display, note)
 	}
-	plain("\n   Open:  %s\n\n   Only this computer can reach it. Press Ctrl+C to stop.\n", utils.Colorize(utils.ColorBlue, srv.Link()))
-	if !runNoOpen && !nonInteractive {
-		if err := openBrowser(srv.OpenLink()); err != nil {
-			info("Couldn't open your browser: use the link above.")
+	return visit(o.Linked)
+}
+
+// visit opens a page of the UI and says where it is
+func visit(l server.Linked) error {
+	at, code, _ := strings.Cut(l.Link, "#")
+	opens := !runNoOpen && !nonInteractive
+	if opens {
+		offer()
+	}
+	if opens && inApp() {
+		plain("\n   It is open in the dbman app. To use your browser:  dbman --browser")
+	} else if !opens {
+		plain("\n   Open:  %s", utils.Colorize(utils.ColorBlue, at+"#"+code))
+		plain("          The link works once, for 10 minutes.")
+	} else if err := openBrowser(l.Link); err != nil {
+		info("Couldn't open your browser. Use this link, which works once: %s", l.Link)
+	} else {
+		plain("\n   Open in your browser:  %s", utils.Colorize(utils.ColorBlue, at))
+	}
+	plain("\n   Only this computer can reach it. It runs in the background until `dbman stop`.\n")
+	return nil
+}
+
+// wantedPort is the port to start on: the flag's, or the one the project names
+func wantedPort(v server.Saved) int {
+	if runPort != 0 {
+		return runPort
+	}
+	path := v.Config
+	if path == "" {
+		var err error
+		if path, err = config.Find(v.Dir); err != nil {
+			return 0
 		}
 	}
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	err := srv.Serve(ctx)
-	plain("")
-	info("dbman stopped.")
-	return err
+	if f, err := config.Load(path); err == nil {
+		return f.Port()
+	}
+	return 0
 }
 
 // openBrowser opens u with the system's default handler
@@ -252,8 +325,9 @@ func connectionNames() []string {
 
 func init() {
 	for _, c := range []*cobra.Command{rootCmd, runCmd, sqliteCmd, pgsqlCmd, mysqlCmd} {
-		c.Flags().IntVarP(&runPort, "port", "p", 0, "port to try first (default: the config's, or 4050)")
-		c.Flags().BoolVar(&runNoOpen, "no-open", false, "print the link without opening the browser")
+		c.Flags().IntVarP(&runPort, "port", "p", 0, "port to try first when dbman starts (default: the config's, or 4050)")
+		c.Flags().BoolVar(&runNoOpen, "no-open", false, "print the link without opening the app or the browser")
+		c.Flags().BoolVar(&runBrowser, "browser", false, "open the browser, even if you have the Mac app")
 	}
 	for _, c := range []*cobra.Command{sqliteCmd, pgsqlCmd, mysqlCmd} {
 		c.Flags().BoolVar(&runReadOnly, "read-only", false, "never change anything")

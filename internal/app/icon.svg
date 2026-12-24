@@ -1,0 +1,19 @@
+<!-- dbman's icon as a Mac app: the logo with some depth, and the space around it that macOS expects -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4f7dff"/><stop offset=".6" stop-color="#2b5ce6"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1c43b8"/><stop offset=".45" stop-color="#2a5ae0"/><stop offset="1" stop-color="#1c43b8"/></linearGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#132f87"/><stop offset=".45" stop-color="#1f49c4"/><stop offset="1" stop-color="#132f87"/></linearGradient>
+    <clipPath id="t"><rect width="32" height="32" rx="7.2"/></clipPath>
+  </defs>
+  <g fill="#0b1c4d"><rect x="96" y="112" width="832" height="832" rx="190" opacity=".05"/><rect x="99" y="108" width="826" height="826" rx="187" opacity=".08"/><rect x="100" y="106" width="824" height="824" rx="185" opacity=".12"/></g>
+  <g transform="translate(100 100) scale(25.75)"><g clip-path="url(#t)">
+    <rect width="32" height="32" fill="url(#a)"/><path d="M0 14.9Q16 23.8 32 14.9V32H0z" fill="url(#b)"/><path d="M0 22.3Q16 31.2 32 22.3V32H0z" fill="url(#c)"/>
+    <g transform="translate(0 .700)" opacity=".180"><path d="M-2 13.9Q16 23.8 34 13.9M-2 21.3Q16 31.2 34 21.3" fill="none" stroke="#071a55" stroke-width="1.7"/><path d="M13.1 2.5L6.7 7.5 15.5 9.8z" fill="#071a55" stroke="#071a55" stroke-linejoin="round"/>
+    <path d="M11 6.4C14.7 4.2 25.2 3.7 25.2 9.3 25.2 14.7 13.7 15 9 11.8" fill="none" stroke="#071a55" stroke-width="2.9" stroke-linecap="round"/></g><g transform="translate(0 .350)" opacity=".180"><path d="M-2 13.9Q16 23.8 34 13.9M-2 21.3Q16 31.2 34 21.3" fill="none" stroke="#071a55" stroke-width="1.7"/><path d="M13.1 2.5L6.7 7.5 15.5 9.8z" fill="#071a55" stroke="#071a55" stroke-linejoin="round"/>
+    <path d="M11 6.4C14.7 4.2 25.2 3.7 25.2 9.3 25.2 14.7 13.7 15 9 11.8" fill="none" stroke="#071a55" stroke-width="2.9" stroke-linecap="round"/></g>
+    <path d="M-2 13.9Q16 23.8 34 13.9M-2 21.3Q16 31.2 34 21.3" fill="none" stroke="#fff" stroke-width="1.7"/>
+    <path d="M13.1 2.5L6.7 7.5 15.5 9.8z" fill="#fff" stroke="#fff" stroke-linejoin="round"/>
+    <path d="M11 6.4C14.7 4.2 25.2 3.7 25.2 9.3 25.2 14.7 13.7 15 9 11.8" fill="none" stroke="#fff" stroke-width="2.9" stroke-linecap="round"/>
+  </g></g>
+</svg>

@@ -1,7 +1,8 @@
 // Everything the UI knows, in one object. Changing it and calling draw()
 // updates the page. Which screen is open comes from the address (see route).
 import { useEffect } from 'preact/hooks'
-import { api, post, dbPath, linkTo } from './api.js'
+import { api, top, post, dbPath, linkTo, base } from './api.js'
+import { native, ask } from './native.js'
 import { same, plural, maskSql } from './lib.js'
 import { looksPrivate, typed, isObj } from './values.js'
 
@@ -23,6 +24,7 @@ export const S = {
   fatal: null,
   offline: false,
   signedOut: false, // dbman was started again, with another key
+  gone: false, // the project was taken off dbman's list
   saving: {}, // db -> how many saves are waiting or running
 }
 
@@ -49,6 +51,7 @@ export function holdToast(on) {
 export function fail(e) {
   if (e?.name === 'AbortError') return
   if (e?.status === 401) { S.info ? (S.signedOut = true) : (S.fatal = e); return draw() } // unsaved changes stay on the page
+  if (e?.code === 'closed') { S.info ? (S.gone = true) : (S.fatal = e); return draw() }
   if (e?.code === 'offline') { S.offline = true; return draw() }
   if (!e?.status) console.error(e)
   say(e?.message || String(e), { bad: true })
@@ -99,7 +102,7 @@ export async function set(change) {
   Object.assign(S.settings, change)
   look()
   draw()
-  await api('/settings', { method: 'PUT', body: change })
+  await top('/settings', { method: 'PUT', body: change })
 }
 
 export function look() {
@@ -278,23 +281,44 @@ export async function openDb(name) {
   openSql(name)
 }
 
-export const openWindow = (route) => {
-  const w = window.open(linkTo(route.replace(/^#/, '#/new')), '_blank', 'popup,width=1280,height=860')
+// openWindow opens a screen of this project in a window of its own, or another
+// project when path says which
+export const openWindow = (route, path) => {
+  const w = window.open(path ? linkTo('', path) : linkTo(route.replace(/^#/, '#/new')), '_blank', 'popup,width=1280,height=860')
   if (!w) say('Your browser blocked the new window')
+}
+
+const TABS = 'dbman-tabs' + base // each project has its own
+
+// visit shows another project, or the home screen, in this window. The Mac app
+// may have a window for it already.
+export async function visit(path) {
+  if (native && await ask('show ' + path) === 'shown') return
+  const n = S.dbs.reduce((n, d) => n + countChanges(d.name), 0)
+  const leave = async () => {
+    S.pending = {}
+    if (native) await ask('unsaved 0')
+    location.href = path
+  }
+  if (!n) return leave()
+  open('confirm', { title: 'Leave with unsaved changes?', text: `${plural(n, 'change')} in ${S.info.project} ${n === 1 ? 'isn’t' : 'aren’t'} saved. Leaving discards ${n === 1 ? 'it' : 'them'}.`, yes: 'Discard and leave', danger: true, run: leave })
 }
 
 // keep remembers the open tabs, so a reload doesn't lose them
 export function keep() {
   const tabs = S.tabs.map(({ kind, id, db, table, view, q, filters, sort, desc, name, file, sql, saved }) => ({ kind, id, db, table, view, q, filters, sort, desc, name, file, sql, saved }))
-  try { sessionStorage.setItem('dbman-tabs', JSON.stringify(tabs)) } catch { /* full: the tabs just aren't remembered */ }
+  try {
+    sessionStorage.setItem(TABS, JSON.stringify(tabs))
+    if (native) localStorage.setItem(TABS, JSON.stringify(tabs)) // a new window of the app goes on with them
+  } catch { /* full: the tabs just aren't remembered */ }
 }
 
 export async function start() {
-  const [info, settings] = await Promise.all([api('/info'), api('/settings')])
+  const [info, settings] = await Promise.all([api('/info'), top('/settings')])
   Object.assign(S, { info, settings: settings || {}, dbs: info.dbs })
   look()
   try {
-    S.tabs = JSON.parse(sessionStorage.getItem('dbman-tabs') || '[]').filter((t) => dbOf(t.db)).map((t) => (t.kind === 'sql' ? sqlTab(t.db, t.id, t) : { ...newTable(t.db, t.table), ...t }))
+    S.tabs = JSON.parse(sessionStorage.getItem(TABS) || (native && localStorage.getItem(TABS)) || '[]').filter((t) => dbOf(t.db)).map((t) => (t.kind === 'sql' ? sqlTab(t.db, t.id, t) : { ...newTable(t.db, t.table), ...t }))
   } catch { S.tabs = [] }
   addEventListener('hashchange', (e) => /#(token|code)=/.test(e.newURL) || route_()) // main.js signs in again
   addEventListener('beforeunload', (e) => { if (S.dbs.some((d) => countChanges(d.name))) e.preventDefault() })
@@ -305,9 +329,8 @@ export async function start() {
 
 // resume carries on after signing in to a dbman that was started again
 export async function resume() {
-  const [info, settings] = await Promise.all([api('/info'), api('/settings')])
-  if (info.dir !== S.info.dir) return location.reload() // another project
-  Object.assign(S, { info, settings: settings || {}, dbs: merge(info.dbs), signedOut: false, offline: false })
+  const [info, settings] = await Promise.all([api('/info'), top('/settings')])
+  Object.assign(S, { info, settings: settings || {}, dbs: merge(info.dbs), signedOut: false, offline: false, gone: false })
   S.tab ? showTab(S.tab) : go(routes.page(S.view === 'home' ? 'databases' : S.view, S.db))
   for (const db of Object.keys(S.schemas)) if (dbOf(db)) changed(db)
 }
@@ -318,7 +341,7 @@ const revisions = {}
 let asking
 
 export async function pulse() {
-  if (S.fatal || S.signedOut) return // the page is no longer signed in
+  if (S.fatal || S.signedOut || S.gone) return // the page is no longer signed in
   if (asking) return asking.then(() => {})
   const db = S.db
   asking = api('/pulse' + (db ? '?db=' + enc(db) : ''))
@@ -336,7 +359,7 @@ export async function pulse() {
     }
     if (news) draw()
   } catch (e) {
-    if (e.code === 'offline' || e.status === 401) fail(e)
+    if (e.code === 'offline' || e.code === 'closed' || e.status === 401) fail(e)
   } finally {
     asking = null
   }

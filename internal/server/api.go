@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,25 +23,13 @@ import (
 	"github.com/MayR-Labs/dbman-go/internal/workspace"
 )
 
-const settingsKey = "ui"
-
-func (s *Server) routes() http.Handler {
+func (s *project) routes() http.Handler {
 	m := http.NewServeMux()
-	m.HandleFunc("GET /{$}", s.page)
-	assets := http.FileServerFS(s.files)
-	m.HandleFunc("GET /assets/", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
-		assets.ServeHTTP(w, r)
-	})
-	m.HandleFunc("GET /favicon.svg", func(w http.ResponseWriter, r *http.Request) { assets.ServeHTTP(w, r) })
-	m.HandleFunc("POST /api/session", s.session)
 	m.HandleFunc("GET /download/{ticket}", s.download)
 
 	m.Handle("GET /api/info", s.api(s.info))
 	m.Handle("GET /api/pulse", s.api(s.pulse))
 	m.Handle("DELETE /api/switched", s.api(s.dismissSwitched))
-	m.Handle("GET /api/settings", s.api(s.settings))
-	m.Handle("PUT /api/settings", s.api(s.saveSettings))
 	m.Handle("GET /api/config", s.api(s.configText))
 	m.Handle("GET /api/dbs", s.api(s.databases))
 	m.Handle("POST /api/dbs", s.api(s.addDatabase))
@@ -250,7 +236,7 @@ type sqlIn struct {
 
 // reviewed makes sure a change to production was looked at first, so
 // auto-sync can't reach it
-func (s *Server) reviewed(r *http.Request, expect string) error {
+func (s *project) reviewed(r *http.Request, expect string) error {
 	if expect == "" && s.ws.Production(r.PathValue("db")) {
 		return db.ErrReview
 	}
@@ -265,29 +251,7 @@ func entryID(r *http.Request) (int64, error) {
 	return id, nil
 }
 
-// session exchanges the one-time code for the token
-func (s *Server) session(w http.ResponseWriter, r *http.Request) {
-	in, err := read[struct {
-		Code string `json:"code"`
-	}](r)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "bad_request", err.Error())
-		return
-	}
-	s.mu.Lock()
-	ok := s.code != "" && time.Now().Before(s.codeEnds) && subtle.ConstantTimeCompare([]byte(in.Code), []byte(s.code)) == 1
-	if ok {
-		s.code = ""
-	}
-	s.mu.Unlock()
-	if !ok {
-		fail(w, http.StatusUnauthorized, "unauthorized", "this link was used already: open the one dbman printed in the terminal")
-		return
-	}
-	reply(w, http.StatusOK, map[string]string{"token": s.token})
-}
-
-func (s *Server) info(r *http.Request) (any, error) {
+func (s *project) info(r *http.Request) (any, error) {
 	broken := ""
 	if err := s.ws.Reload(); err != nil {
 		broken = err.Error()
@@ -295,7 +259,7 @@ func (s *Server) info(r *http.Request) (any, error) {
 	f := s.ws.File()
 	limits := f.Limits()
 	out := map[string]any{
-		"version": s.version, "port": s.Port, "wanted": s.Wanted, "project": filepath.Base(s.ws.Dir), "dir": s.ws.Dir,
+		"version": s.srv.version, "port": s.srv.Port, "wanted": s.srv.Wanted, "id": s.id, "project": s.saved.title(), "dir": s.ws.Dir,
 		"config": base(s.ws.Path()), "configError": broken, "branch": s.ws.Branch(), "followBranch": s.ws.FollowsBranch(),
 		"keep": limits.Keep, "maxSizeMB": limits.MaxBytes >> 20, "maxTotalMB": limits.MaxTotal >> 20, "configPort": f.Port(),
 		"migrations": map[string]any{"dir": f.MigrationsDir(), "style": f.MigrationStyle(), "styles": config.MigrationStyles},
@@ -312,7 +276,7 @@ func base(p string) string {
 }
 
 // pulse is asked every few seconds: what changed outside this page
-func (s *Server) pulse(r *http.Request) (any, error) {
+func (s *project) pulse(r *http.Request) (any, error) {
 	broken := ""
 	if err := s.ws.Reload(); err != nil {
 		broken = err.Error()
@@ -343,46 +307,18 @@ func (s *Server) pulse(r *http.Request) (any, error) {
 }
 
 // dismissSwitched forgets the notices about the databases in ?db=
-func (s *Server) dismissSwitched(r *http.Request) (any, error) {
+func (s *project) dismissSwitched(r *http.Request) (any, error) {
 	s.forgetSwitched(r.URL.Query()["db"]...)
 	return nil, nil
 }
 
-func (s *Server) forgetSwitched(names ...string) {
+func (s *project) forgetSwitched(names ...string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.switched = slices.DeleteFunc(s.switched, func(o workspace.Switched) bool { return slices.Contains(names, o.DB) })
 }
 
-func (s *Server) settings(*http.Request) (any, error) {
-	v := map[string]any{}
-	s.ws.Store.Setting(settingsKey, &v)
-	return v, nil
-}
-
-func (s *Server) saveSettings(r *http.Request) (any, error) {
-	in, err := read[map[string]json.RawMessage](r)
-	if err != nil {
-		return nil, err
-	}
-	have := map[string]json.RawMessage{}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.ws.Store.Setting(settingsKey, &have)
-	total := 0
-	for k, v := range in {
-		have[k] = v
-	}
-	for k, v := range have {
-		total += len(k) + len(v)
-	}
-	if total > 1<<20 {
-		return nil, bad("that is too much to remember")
-	}
-	return have, s.ws.Store.SetSetting(settingsKey, have)
-}
-
-func (s *Server) configText(*http.Request) (any, error) {
+func (s *project) configText(*http.Request) (any, error) {
 	path := s.ws.Path()
 	if path == "" {
 		return map[string]string{"text": ""}, nil
@@ -398,7 +334,7 @@ func (s *Server) configText(*http.Request) (any, error) {
 	return map[string]string{"file": base(path), "text": config.RedactText(b, f)}, nil
 }
 
-func (s *Server) databases(r *http.Request) (any, error) {
+func (s *project) databases(r *http.Request) (any, error) {
 	return s.ws.Status(r.Context(), true), nil
 }
 
@@ -408,7 +344,7 @@ type addIn struct {
 	Save   bool `json:"save"`   // write it to dbman.yaml
 }
 
-func (s *Server) addDatabase(r *http.Request) (any, error) {
+func (s *project) addDatabase(r *http.Request) (any, error) {
 	in, err := read[addIn](r)
 	if err != nil {
 		return nil, err
@@ -433,7 +369,7 @@ func (s *Server) addDatabase(r *http.Request) (any, error) {
 	return map[string]any{"name": name, "plainPassword": in.Save && c.HasPlainSecret()}, nil
 }
 
-func (s *Server) testDatabase(r *http.Request) (any, error) {
+func (s *project) testDatabase(r *http.Request) (any, error) {
 	in, err := read[addIn](r)
 	if err != nil {
 		return nil, err
@@ -466,14 +402,14 @@ func (s *Server) testDatabase(r *http.Request) (any, error) {
 }
 
 // found lists databases the project seems to use that aren't open yet
-func (s *Server) found(*http.Request) (any, error) {
+func (s *project) found(*http.Request) (any, error) {
 	type item struct {
 		config.Connection
 		From string `json:"from"`
 		Size int64  `json:"size,omitempty"`
 	}
 	out := []item{}
-	for _, f := range scan.Project(s.ws.Dir, db.IsOpen) {
+	for _, f := range scan.Project(s.ws.Dir, db.Closed) {
 		if s.ws.Has(f.Connection) {
 			continue
 		}
@@ -487,7 +423,7 @@ func (s *Server) found(*http.Request) (any, error) {
 
 // findFile looks for a file dropped on the page. Browsers don't say where it
 // came from, but its name and size usually find it in the project.
-func (s *Server) findFile(r *http.Request) (any, error) {
+func (s *project) findFile(r *http.Request) (any, error) {
 	in, err := read[struct {
 		Name string `json:"name"`
 		Size int64  `json:"size"`
@@ -496,7 +432,7 @@ func (s *Server) findFile(r *http.Request) (any, error) {
 		return nil, err
 	}
 	out := []string{}
-	for _, f := range scan.Files(s.ws.Dir, db.IsOpen) {
+	for _, f := range scan.Files(s.ws.Dir, db.Closed) {
 		if filepath.Base(f.Connection.Path) == in.Name && f.Size == in.Size {
 			out = append(out, f.Connection.Path)
 		}
@@ -507,7 +443,7 @@ func (s *Server) findFile(r *http.Request) (any, error) {
 const maxUpload = 2 << 30
 
 // uploadFile copies a dropped database into the project, under a free name
-func (s *Server) uploadFile(r *http.Request) (any, error) {
+func (s *project) uploadFile(r *http.Request) (any, error) {
 	name := filepath.Base(filepath.ToSlash(r.URL.Query().Get("name")))
 	ext := filepath.Ext(name)
 	stem := scan.CleanName(strings.TrimSuffix(name, ext))
@@ -548,9 +484,9 @@ func (s *Server) uploadFile(r *http.Request) (any, error) {
 	return map[string]string{"path": "./" + name}, nil
 }
 
-func (s *Server) savedQueries(*http.Request) (any, error) { return queries.List(s.ws.Dir) }
+func (s *project) savedQueries(*http.Request) (any, error) { return queries.List(s.ws.Dir) }
 
-func (s *Server) saveQuery(r *http.Request) (any, error) {
+func (s *project) saveQuery(r *http.Request) (any, error) {
 	in, err := read[queries.Query](r)
 	if err != nil {
 		return nil, err
@@ -558,11 +494,11 @@ func (s *Server) saveQuery(r *http.Request) (any, error) {
 	return queries.Save(s.ws.Dir, in.File, in.Name, in.SQL)
 }
 
-func (s *Server) deleteQuery(r *http.Request) (any, error) {
+func (s *project) deleteQuery(r *http.Request) (any, error) {
 	return nil, queries.Delete(s.ws.Dir, r.PathValue("file"))
 }
 
-func (s *Server) unlock(r *http.Request) (any, error) {
+func (s *project) unlock(r *http.Request) (any, error) {
 	in, err := read[struct {
 		Name string `json:"name"`
 	}](r)
@@ -576,7 +512,7 @@ func (s *Server) unlock(r *http.Request) (any, error) {
 	return map[string]int64{"until": until.UnixMilli()}, nil
 }
 
-func (s *Server) cell(r *http.Request, d *db.DB) (any, error) {
+func (s *project) cell(r *http.Request, d *db.DB) (any, error) {
 	in, err := read[rowRef](r)
 	if err != nil {
 		return nil, err
@@ -596,7 +532,7 @@ func (in *sqlIn) limit() int {
 
 // query runs SQL that reads. For SQL that would write it answers with a plan
 // to review instead of running anything.
-func (s *Server) query(r *http.Request, d *db.DB) (any, error) {
+func (s *project) query(r *http.Request, d *db.DB) (any, error) {
 	in, err := read[sqlIn](r)
 	if err != nil {
 		return nil, err
@@ -618,7 +554,7 @@ func (s *Server) query(r *http.Request, d *db.DB) (any, error) {
 	return run, err
 }
 
-func (s *Server) script(r *http.Request, d *db.DB) (any, error) {
+func (s *project) script(r *http.Request, d *db.DB) (any, error) {
 	in, err := read[sqlIn](r)
 	if err != nil {
 		return nil, err
@@ -645,7 +581,7 @@ type migrationChange struct {
 func migratedKey(d *db.DB) string { return "migrated:" + d.ID() }
 
 // structureChanges lists the structure changes that still apply, oldest first
-func (s *Server) structureChanges(d *db.DB) ([]migrationChange, error) {
+func (s *project) structureChanges(d *db.DB) ([]migrationChange, error) {
 	items, err := d.History()
 	if err != nil {
 		return nil, err
@@ -661,12 +597,12 @@ func (s *Server) structureChanges(d *db.DB) ([]migrationChange, error) {
 	return out, nil
 }
 
-func (s *Server) migration(_ *http.Request, d *db.DB) (any, error) {
+func (s *project) migration(_ *http.Request, d *db.DB) (any, error) {
 	changes, err := s.structureChanges(d)
 	return map[string]any{"changes": changes}, err
 }
 
-func (s *Server) writeMigration(r *http.Request, d *db.DB) (any, error) {
+func (s *project) writeMigration(r *http.Request, d *db.DB) (any, error) {
 	in, err := read[struct {
 		IDs   []int64 `json:"ids"`
 		Name  string  `json:"name"`

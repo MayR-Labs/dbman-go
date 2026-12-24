@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/MayR-Labs/dbman-go/internal/app"
 )
 
 var (
@@ -30,12 +32,20 @@ var rootCmd = &cobra.Command{
 			nonInteractive = true
 		}
 	},
+	PersistentPostRun: func(cmd *cobra.Command, args []string) { offerAfter(cmd) },
 }
 
 // Execute runs the root command
 func Execute() {
 	useModuleVersion()
 	rootCmd.Version = Version
+	if app.Opened() {
+		if err := app.Run(host()); err != nil {
+			printError(err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := rootCmd.Execute(); err != nil {
 		if !errors.Is(err, errDiffers) { // the exit code is the answer
 			printError(err)

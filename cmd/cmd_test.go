@@ -1,11 +1,11 @@
 package cmd
 
 import (
-	"bufio"
 	"bytes"
 	"database/sql"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,8 +13,8 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -35,12 +35,13 @@ type cli struct {
 	*testing.T
 	dir  string
 	home string
+	env  []string // more variables
 }
 
 func newCLI(t *testing.T) *cli {
 	t.Helper()
 	t.Parallel()
-	return &cli{t, t.TempDir(), t.TempDir()}
+	return &cli{T: t, dir: t.TempDir(), home: t.TempDir()}
 }
 
 func (c *cli) command(args ...string) *exec.Cmd {
@@ -52,6 +53,7 @@ func (c *cli) command(args ...string) *exec.Cmd {
 		}
 	}
 	x.Env = append(x.Env, "DBMAN_TEST_AS_CLI=1", "DBMAN_HOME="+c.home, "NO_COLOR=1", "CI=true")
+	x.Env = append(x.Env, c.env...)
 	return x
 }
 
@@ -379,90 +381,154 @@ func TestSeedAndTypes(t *testing.T) {
 	c.fails("the language is", "types", "rust", "-d", "a.sqlite")
 }
 
-// start runs a server and returns its link and a way to stop it
-func (c *cli) start(args ...string) (link, stderr string, stop func()) {
+var openLink = regexp.MustCompile(`Open:\s+(http://localhost:(\d+)(/\S*)#code=(\w+))`)
+
+// page is a project that a command opened
+type page struct{ port, path, token string }
+
+// open runs a command that opens a page, and signs in with its link
+func (c *cli) open(args ...string) (p page, said string) {
 	c.Helper()
-	x := c.command(args...)
-	pipe, err := x.StderrPipe()
+	_, said, ok := c.try(args...)
+	m := openLink.FindStringSubmatch(said)
+	if !ok || m == nil {
+		c.Fatalf("dbman %s printed no link:\n%s", strings.Join(args, " "), said)
+	}
+	p = page{port: m[2], path: m[3]}
+	r, err := http.Post("http://localhost:"+p.port+"/api/session", "application/json", strings.NewReader(`{"code":"`+m[4]+`"}`))
 	if err != nil {
 		c.Fatal(err)
 	}
-	if err := x.Start(); err != nil {
-		c.Fatal(err)
+	defer r.Body.Close()
+	var got struct{ Token string }
+	if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got.Token == "" {
+		c.Fatalf("the link doesn't work: %s %v", r.Status, err)
 	}
-	found := make(chan string, 1)
-	var text strings.Builder
-	rest := make(chan struct{})
-	go func() {
-		defer close(rest)
-		s := bufio.NewScanner(pipe)
-		for s.Scan() {
-			if m := regexp.MustCompile(`Open:\s+(http\S+)`).FindStringSubmatch(s.Text()); m != nil {
-				found <- m[1]
-				break
-			}
-			text.WriteString(s.Text() + "\n")
-		}
-		_, _ = io.Copy(io.Discard, pipe)
-	}()
-	stop = func() {
-		c.Helper()
-		if runtime.GOOS == "windows" {
-			_ = x.Process.Kill()
-			_ = x.Wait()
-			return
-		}
-		_ = x.Process.Signal(syscall.SIGTERM)
-		<-rest
-		if err := x.Wait(); err != nil {
-			c.Errorf("it didn't stop cleanly: %v", err)
-		}
+	p.token = got.Token
+	return p, said
+}
+
+func (p page) get(t *testing.T, path string) (int, string) {
+	t.Helper()
+	r, err := http.NewRequest("GET", "http://localhost:"+p.port+path, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	select {
-	case link = <-found:
-	case <-time.After(20 * time.Second):
-		_ = x.Process.Kill()
-		c.Fatal("no link was printed")
+	r.Header.Set("X-Dbman-Token", p.token)
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return link, text.String(), stop
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
 }
 
 func TestRunSeveral(t *testing.T) {
 	c := newCLI(t)
+	defer c.try("stop")
 	c.sqlite("a.sqlite", people)
 	c.sqlite("b.sqlite", people)
 	c.write("dbman.yaml", "version: 1\nconnections:\n  - {name: a, type: sqlite, path: a.sqlite}\n  - {name: b, type: sqlite, path: b.sqlite}\n")
-	port := regexp.MustCompile(`:(\d+)/`)
-	var links []string
-	for i, args := range [][]string{{"--port", "47050"}, {"run", "a", "--port", "47050"}, {"sqlite", "b.sqlite", "--port", "47050"}} {
-		link, text, stop := c.start(args...)
-		defer stop()
-		p := port.FindStringSubmatch(link)
-		if p == nil || slices.Contains(links, p[1]) {
-			t.Fatalf("%v: got %s after %v", args, link, links)
-		}
-		links = append(links, p[1])
-		if i > 0 && !strings.Contains(text, "is busy") {
-			t.Errorf("%v doesn't say the port was busy:\n%s", args, text)
+	busy, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	port := strconv.Itoa(busy.Addr().(*net.TCPAddr).Port)
+	if out := c.run("status", "--json"); out != "{\"running\":false}\n" {
+		t.Errorf("got %s", out)
+	}
+	var pages []page
+	for i, args := range [][]string{{"--port", port}, {"run", "a"}, {"sqlite", "b.sqlite"}} {
+		p, text := c.open(args...)
+		if strings.Contains(text, "is busy") != (i == 0) {
+			t.Errorf("%v about the busy port:\n%s", args, text)
 		}
 		if strings.Contains(text, "b.sqlite") == (i == 1) {
 			t.Errorf("%v opened the wrong databases:\n%s", args, text)
 		}
-		r, err := http.Get(link)
-		if err != nil {
-			t.Fatal(err)
+		for _, o := range pages {
+			if o.port != p.port || o.token != p.token || o.path == p.path {
+				t.Errorf("%v: got %+v after %+v", args, p, o)
+			}
 		}
-		b, _ := io.ReadAll(r.Body)
-		r.Body.Close()
-		if r.StatusCode != 200 || !strings.Contains(string(b), "<title>dbman") {
-			t.Errorf("%s: %s", link, r.Status)
+		pages = append(pages, p)
+		if code, b := p.get(t, p.path); code != 200 || !strings.Contains(b, "<title>dbman") {
+			t.Errorf("%s: %d", p.path, code)
 		}
+	}
+	if again, _ := c.open(); again != pages[0] {
+		t.Errorf("the same folder got %+v, then %+v", pages[0], again)
+	}
+	if out := c.run("status", "--json"); !strings.Contains(out, `"running":true`) || !strings.Contains(out, pages[0].port) {
+		t.Errorf("got %s", out)
 	}
 	c.fails("doesn't exist", "sqlite", "missing.sqlite")
 	c.fails("a folder", "sqlite", ".")
 	c.fails("isn't a PostgreSQL address", "pgsql", "mysql://h/x")
 	c.fails("DATABASE_URL is not set", "mysql")
 	c.fails("no database with that name", "run", "nope")
+	c.fails("no such file", "--config", "nope.yaml")
+
+	// stopped, a new one has another key. The database is let go of.
+	c.run("stop")
+	if out := c.run("status", "--json"); out != "{\"running\":false}\n" {
+		t.Errorf("got %s", out)
+	}
+	next, _ := c.open()
+	if next.token == pages[0].token {
+		t.Error("stopping kept the key")
+	}
+
+	// one that is killed leaves its key to the next, for the pages it had open
+	var is struct{ Status struct{ PID int } }
+	if err := json.Unmarshal([]byte(c.run("status", "--json")), &is); err != nil || is.Status.PID == 0 {
+		t.Fatal(err)
+	}
+	if p, err := os.FindProcess(is.Status.PID); err != nil || p.Kill() != nil {
+		t.Fatalf("can't kill %d", is.Status.PID)
+	}
+	for end := time.Now().Add(5 * time.Second); c.run("status", "--json") != "{\"running\":false}\n"; {
+		if time.Now().After(end) {
+			t.Fatal("it is still there")
+		}
+	}
+	if after, _ := c.open(); after.token != next.token || after.port != next.port {
+		t.Errorf("after a crash the pages are lost: %+v, then %+v", next, after)
+	}
+}
+
+// Each project has the variables of the terminal it was opened from
+func TestTerminalVariables(t *testing.T) {
+	c := newCLI(t)
+	defer c.try("stop")
+	c.sqlite("one.sqlite", people)
+	c.write("dbman.yaml", "version: 1\nconnections:\n  - {name: a, type: sqlite, path: '${THE_FILE}'}\n")
+	if _, said := c.open(); !strings.Contains(said, "THE_FILE is not set") {
+		t.Errorf("got %s", said)
+	}
+	c.env = []string{"THE_FILE=one.sqlite"}
+	p, said := c.open()
+	if strings.Contains(said, "not set") {
+		t.Errorf("got %s", said)
+	}
+	if code, b := p.get(t, p.path+"api/db/a/schema"); code != 200 || !strings.Contains(b, `"people"`) {
+		t.Errorf("got %d %s", code, b)
+	}
+}
+
+func TestHomeFolder(t *testing.T) {
+	c := newCLI(t)
+	defer c.try("stop")
+	c.env = []string{"HOME=" + c.dir, "USERPROFILE=" + c.dir}
+	if p, said := c.open(); p.path != "/" || !strings.Contains(said, "your projects") {
+		t.Errorf("got %+v\n%s", p, said)
+	}
+	c.write("dbman.yaml", "version: 1\nconnections: []\n")
+	if p, _ := c.open(); p.path == "/" {
+		t.Error("a config file there isn't used")
+	}
 }
 
 func TestChoice(t *testing.T) {

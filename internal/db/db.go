@@ -40,7 +40,8 @@ type Options struct {
 	Limits   config.Limits
 	Store    *state.Store // nil turns history off (diff, list)
 	Timeout  time.Duration
-	Branch   func() string // the project's current Git branch
+	Branch   func() string                    // the project's current Git branch
+	Env      func(name string) (string, bool) // the variables of the terminal, when they aren't this process's
 }
 
 // DB is an open database
@@ -76,7 +77,7 @@ func Open(ctx context.Context, c config.Connection, o Options) (*DB, error) {
 			d.e, d.lite, identity = e, e, "sqlite:"+e.identity()
 		}
 	case config.PgSQL:
-		d.e, identity, err = openPgSQL(ctx, c, o.ReadOnly)
+		d.e, identity, err = openPgSQL(ctx, c, o.ReadOnly, o.Env)
 	case config.MySQL:
 		d.e, identity, err = openMySQL(ctx, c, o.ReadOnly)
 	default:

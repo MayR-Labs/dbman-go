@@ -1,8 +1,11 @@
 // What surrounds every screen: the sidebar, tabs, banners and the palette
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { html, cx, and, Icon, Mark, plural, clock, mod } from './lib.js'
-import { linkTo } from './api.js'
-import { S, draw, open, menu, act, go, routes, dbOf, colorOf, productOf, locked, auto, set, say, schemaOf, changesIn, countChanges, openTable, openSql, showSql, openDb, openWindow, showTab, closeTab, goBack, loadDbs, loadSchema, guard } from './state.js'
+import { copyable, top, project } from './api.js'
+import { native } from './native.js'
+import { again } from './menus.js'
+import { choosePlace } from './home.js'
+import { S, draw, open, menu, act, go, routes, dbOf, colorOf, productOf, locked, auto, set, say, schemaOf, changesIn, countChanges, openTable, openSql, showSql, openDb, openWindow, visit, showTab, closeTab, goBack, loadDbs, loadSchema, guard } from './state.js'
 import { post, api, dbPath } from './api.js'
 import { B, Dialog, Pill, copy } from './ui.js'
 
@@ -20,6 +23,20 @@ export const lockAgain = act(async (db) => {
 
 export const tableIcon = (t) => (t.kind === 'view' ? 'view' : 'table')
 
+// projects lists where this window can go
+const projects = (e) => {
+  const at = e.currentTarget // gone by the time the list is here
+  act(async () => {
+    const { projects: all } = await top('/home')
+    menu({ type: 'click', currentTarget: at, preventDefault() {} }, [
+      ...all.filter((p) => !p.missing).slice(0, 9).map((p) => ({ icon: p.id === project ? 'check' : p.only ? 'file' : 'folder', label: p.name, off: p.id === project, run: () => visit(p.path) })),
+      '-',
+      { icon: 'home', label: 'All projects', run: () => visit('/') },
+      { icon: 'plus', label: 'Open another…', run: async () => { if (!native) return visit('/#open'); const to = await choosePlace(); if (to) await visit(to) } },
+    ])
+  })()
+}
+
 export function Side() {
   const d = dbOf(), sc = S.schemas[S.db], tables = sc?.data?.tables || []
   const [find, setFind] = useState('')
@@ -36,7 +53,7 @@ export function Side() {
   const shown = find ? tables.filter((t) => t.name.toLowerCase().includes(find.toLowerCase())) : tables
   const link = `localhost:${S.info.port}`
   return html`<aside class=${S.side ? 'open' : ''}>
-    <div class="brand"><span class="logo"><${Mark} /></span><span>dbman<small>by MLabs</small></span></div>
+    <button type="button" class="brand" onClick=${projects} aria-haspopup="menu" title=${S.info.dir}><span class="logo"><${Mark} /></span><span class="cut">${S.info.project}<small>dbman</small></span><${Icon} name="caret" /></button>
     <button type="button" class="dbpick" style=${{ '--c': d ? colorOf(d.name) : 'var(--faint)' }} onClick=${() => open('pick')} aria-label="Switch database">
       <span class="dot"></span><div><strong>${d?.name || 'No database'}</strong><small>${d ? productOf(d) + (lock ? ', read-only' : '') : 'Add one to begin'}</small></div><${Icon} name="caret" />
     </button>
@@ -48,7 +65,7 @@ export function Side() {
       ${sc?.data && !tables.length && html`<p class="muted small">No tables yet.</p>`}
       ${shown.map((t) => html`<button type="button" key=${t.name} class=${cx('tbl', at === 'tab' && S.tab?.db === S.db && S.tab?.table === t.name && 'on')} title=${t.name} onClick=${() => openTable(S.db, t.name)} onContextMenu=${(e) => menu(e, tableMenu(S.db, t))}><${Icon} name=${tableIcon(t)} /><span class="cut">${t.name}</span>${changesIn(S.db, t.name) > 0 && html`<em title="Unsaved changes"></em>`}<span class="n">${t.rows === null ? '' : (t.approx ? '~' : '') + short(t.rows)}</span></button>`)}`}
     </div>
-    <div class="foot"><div class="serve"><div><span class=${cx('dot', S.offline && 'off')}></span><strong class=${S.offline ? 'off' : ''}>${S.offline ? 'Stopped' : 'Running'}</strong><span class="sp"></span><${B} quiet small icon="copy" title="Copy a link that opens dbman in another browser on this computer" aria-label="Copy link" onClick=${() => copy(linkTo(location.hash), 'Link copied. It works in any browser on this computer.')} /></div><span class="mono">${link}</span>${S.info.port !== S.info.wanted && html`<span class="muted">${S.info.wanted} was busy</span>`}</div>
+    <div class="foot"><div class="serve"><div><span class=${cx('dot', S.offline && 'off')}></span><strong class=${S.offline ? 'off' : ''}>${S.offline ? 'Stopped' : 'Running'}</strong><span class="sp"></span><${B} quiet small icon="copy" title="Copy a link that opens this in another browser on this computer" aria-label="Copy link" onClick=${act(async () => copy(await copyable(), 'Link copied. It works once, in any browser on this computer.'))} /></div><span class="mono">${link}</span>${S.info.port !== S.info.wanted && html`<span class="muted">${S.info.wanted} was busy</span>`}</div>
     <div class="made"><span>dbman ${/^\d/.test(S.info.version) ? 'v' : ''}${S.info.version}</span><span>${S.info.config || 'no dbman.yaml'}</span></div></div>
   </aside>`
 }
@@ -86,15 +103,16 @@ export function Tabs() {
     })}
     <${B} quiet small icon="plus" aria-label="Open a table" title="Open a table or query" onClick=${() => open('palette')} />
     <span class="sp"></span>
-    <${B} quiet small class="hidem" icon="open" title="Open this in its own browser window" onClick=${() => openWindow(here)}>New window<//>
+    <${B} quiet small class="hidem" icon="open" title="Open this in its own window" onClick=${() => openWindow(here)}>New window<//>
   </div>`
 }
 
 export function Banners() {
   const d = dbOf(), why = d && locked(), here = d && S.view !== 'databases' && S.view !== 'settings'
   return html`<div class="banners">
-    ${S.signedOut && html`<div class="guard plain" role="alert"><${Icon} name="alert" />dbman was started again<span>Paste the new link it printed over this page’s address to go on here. ${Object.keys(S.pending).some(countChanges) ? 'Your unsaved changes are still on this page.' : ''}</span></div>`}
-    ${S.offline && !S.signedOut && html`<div class="guard plain" role="alert"><${Icon} name="alert" />dbman isn’t running<span>Start it again in the terminal, then paste the link it prints over this page’s address. Your unsaved changes stay on this page.</span></div>`}
+    ${S.signedOut && html`<div class="guard plain" role="alert"><${Icon} name="alert" />dbman was started again<span>${!native && html`Run <code>dbman</code> in a terminal and this page goes on. `}${Object.keys(S.pending).some(countChanges) ? 'Your unsaved changes are still on this page.' : ''}</span>${native && html`<button type="button" onClick=${again}>Go on</button>`}</div>`}
+    ${S.offline && !S.signedOut && html`<div class="guard plain" role="alert"><${Icon} name="alert" />dbman isn’t running<span>${!native && html`Run <code>dbman</code> in a terminal and this page goes on. `}Your unsaved changes stay here.</span>${native && html`<button type="button" onClick=${again}>Start it</button>`}</div>`}
+    ${S.gone && html`<div class="guard plain" role="alert"><${Icon} name="alert" />This project was closed<span>It was taken off dbman’s list. Run <code>dbman</code> in its folder to open it again.</span></div>`}
     ${S.info.configError && html`<div class="guard plain" role="alert"><${Icon} name="alert" />${S.info.config || 'dbman.yaml'} has a problem<span>${S.info.configError}. The last version that worked is in use.</span></div>`}
     ${here && d.production && !d.readOnly && html`<div class="guard"><${Icon} name="lock" />Production database<span>${why ? 'Read-only until you unlock it.' : `Unlocked until ${clock(d.unlocked)}. Every change needs a review.`}</span><button type="button" onClick=${() => (why ? open('unlock', { db: d.name }) : lockAgain(d.name))}>${why ? 'Unlock editing' : 'Lock again'}</button></div>`}
     ${here && d.readOnly && html`<div class=${cx('guard', !d.production && 'calm')}><${Icon} name="lock" />${d.production ? 'Production database' : 'Read-only database'}<span>${S.info.config || 'dbman.yaml'} sets readOnly for ${d.name}, so nothing can be changed here.</span></div>`}
@@ -177,6 +195,7 @@ function items() {
     ['Add a database', '', 'plug', () => open('addDb')],
     ['Databases', '', 'plug', () => go(routes.page('databases'))],
     ['Settings', '', 'gear', () => go(routes.page('settings'))],
+    ['All projects', '', 'home', () => visit('/')],
   )
   return out
 }

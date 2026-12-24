@@ -4,6 +4,7 @@ import { api } from './api.js'
 import { S, act, set, sizes, pageSize, useInfo } from './state.js'
 import { Head, Seg, Switch, Failure } from './ui.js'
 import { toggleAuto } from './shell.js'
+import { native, isMac } from './native.js'
 
 export const accents = [['cobalt', 'Cobalt'], ['sky', 'Sky'], ['teal', 'Teal'], ['violet', 'Violet'], ['plum', 'Plum'], ['slate', 'Slate']]
 
@@ -27,8 +28,8 @@ export function Settings() {
       <${Row} name="Space for all snapshots" text=${`Using ${bytes(i.used)} now, in ${i.stateDir}`}><span class="mono">${bytes(i.maxTotalMB * 2 ** 20)}</span><//>
       <${Row} name="Snapshots follow the Git branch" text=${i.followBranch ? `Now on ${i.branch || 'no branch'}. Switching keeps each branch’s data, and never replaces it by itself.` : 'Off. Set snapshots.followBranch to keep each branch’s data.'}><span class="mono">${i.followBranch ? 'on' : 'off'}</span><//>
       <${Row} name="Migrations" text="Where structure changes are written, and for which tool"><span class="mono">${i.migrations.dir}, ${i.migrations.style}</span><//>
-      <${Row} name="Port" text="The next free port is used when it is busy"><span class="mono">${i.configPort}</span><//>
+      <${Row} name="Port" text="Tried when dbman starts from this project. The next free one is used when it is busy."><span class="mono">${i.configPort}</span><//>
     </tbody></table></div>
     <div class="card"><h2>${i.config || 'dbman.yaml'}</h2>${file.error ? html`<${Failure} error=${file.error} />` : file.data?.text ? html`<pre class="code">${file.data.text}</pre>` : html`<p class="none">${file.loading ? 'Loading…' : file.data?.error || 'This folder has none yet. Run dbman init, or add a database.'}</p>`}</div>
-    <p class="muted small">dbman ${i.version}, by MLabs. <a href="https://github.com/MayR-Labs/dbman-go" target="_blank" rel="noreferrer">Source and docs</a></p></div>`
+    <p class="muted small">dbman ${i.version}, by MLabs. <a href="https://github.com/MayR-Labs/dbman-go" target="_blank" rel="noreferrer">Source and docs</a>${isMac && !native && html`<br />Run <code>dbman app</code> in a terminal to make it an app on this Mac, with its own windows and icon.`}</p></div>`
 }

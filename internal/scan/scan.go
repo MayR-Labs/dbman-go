@@ -52,9 +52,13 @@ func isSQLite(path string) bool {
 	return err == nil && string(b) == header
 }
 
-// Files lists the SQLite files under dir. isOpen reports files that are open in
-// this process already, which are listed without being read.
-func Files(dir string, isOpen func(path string) bool) []Found {
+// Closed runs read while a file isn't open in this process as a database, or
+// returns false when it is
+type Closed func(path string, read func()) bool
+
+// Files lists the SQLite files under dir. Those that are open in this process
+// already are listed without being read; a nil closed means there are none.
+func Files(dir string, closed Closed) []Found {
 	var out []Found
 	seen := 0
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -78,7 +82,14 @@ func Files(dir string, isOpen func(path string) bool) []Found {
 		if !d.Type().IsRegular() || !extensions[strings.ToLower(filepath.Ext(p))] {
 			return nil
 		}
-		if (isOpen == nil || !isOpen(p)) && !isSQLite(p) {
+		ok := true
+		look := func() { ok = isSQLite(p) }
+		if closed == nil {
+			look()
+		} else {
+			closed(p, look)
+		}
+		if !ok {
 			return nil
 		}
 		var size int64
@@ -107,6 +118,9 @@ func CleanName(s string) string {
 	return s
 }
 
+// IsDatabaseName reports whether a file is named like a SQLite database
+func IsDatabaseName(name string) bool { return extensions[strings.ToLower(filepath.Ext(name))] }
+
 // urlVars are the variables frameworks and hosts use for a database URL
 var urlVars = []string{"DATABASE_URL", "DB_URL", "POSTGRES_URL", "POSTGRESQL_URL", "PG_URL", "MYSQL_URL", "MARIADB_URL", "DIRECT_URL"}
 
@@ -132,10 +146,10 @@ func Settings(dir string) []Found {
 		if err != nil {
 			continue
 		}
-		env := config.Env{}
+		env := config.NewEnv([]string{}) // only what the file says
 		config.ParseDotenv(string(data), env)
 		for _, v := range urlVars {
-			val := env[v]
+			val := env.File(v)
 			if val == "" || taken[v] {
 				continue
 			}
@@ -205,8 +219,8 @@ func urlName(val, variable string) string {
 }
 
 func laravel(dir string, env config.Env) (config.Connection, bool) {
-	db := env["DB_DATABASE"]
-	switch env["DB_CONNECTION"] {
+	db := env.File("DB_DATABASE")
+	switch env.File("DB_CONNECTION") {
 	case "sqlite":
 		if db == "" {
 			db = "database/database.sqlite"
@@ -225,7 +239,7 @@ func laravel(dir string, env config.Env) (config.Connection, bool) {
 		}
 		c := config.Connection{Name: CleanName(db), Type: config.MySQL, Host: "${DB_HOST:-127.0.0.1}", Port: "${DB_PORT:-3306}",
 			Database: "${DB_DATABASE}", User: "${DB_USERNAME:-root}", Password: "${DB_PASSWORD:-}"}
-		if env["DB_CONNECTION"] == "pgsql" {
+		if env.File("DB_CONNECTION") == "pgsql" {
 			c.Type, c.Port, c.User = config.PgSQL, "${DB_PORT:-5432}", "${DB_USERNAME:-postgres}"
 		}
 		return c, true
@@ -242,7 +256,7 @@ func join(dir, p string) string {
 
 // Project finds everything, without listing the same SQLite file twice, and
 // gives each connection its own name
-func Project(dir string, isOpen func(string) bool) []Found {
+func Project(dir string, closed Closed) []Found {
 	settings := Settings(dir)
 	have := map[string]bool{}
 	for _, f := range settings {
@@ -250,7 +264,7 @@ func Project(dir string, isOpen func(string) bool) []Found {
 			have[filepath.Clean(join(dir, f.Connection.Path))] = true
 		}
 	}
-	files := Files(dir, isOpen)
+	files := Files(dir, closed)
 	sort.Slice(files, func(i, j int) bool { return files[i].From < files[j].From })
 	out := settings
 	for _, f := range files {

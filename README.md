@@ -34,7 +34,8 @@ dbman                  # …and open them all
 - **🤝 It never overwrites someone else's change.** If a value changed since you loaded it, the save stops and shows you.
 - **📄 One file for the team.** `dbman.yaml` lists the project's databases and is committed; passwords stay in `.env`. Saved queries live in the repo too.
 - **🛑 Production is locked.** Mark a database as production and it stays read-only, under a red bar, until you type its name.
-- **🗂️ Several databases at once**, in tabs side by side or in separate windows.
+- **🗂️ Several databases at once**, in tabs side by side or in separate windows. Several projects too: one dbman serves them all.
+- **🖥️ An app on your Mac**, if you like: its own windows and icon, and no address to remember.
 - **⌨️ Made for the keyboard.** Arrow keys, `Enter` to edit, copy and paste, and `Cmd/Ctrl+K` to jump anywhere.
 - **🙈 Safe to share your screen.** One switch hides emails, phone numbers and other private columns.
 - **📦 One small program.** No Docker, no account, nothing sent anywhere. It runs on macOS, Linux and Windows.
@@ -45,6 +46,7 @@ dbman                  # …and open them all
 
 - [Quick Start](#-quick-start)
 - [Installation](#-installation)
+- [As an App on a Mac](#️-as-an-app-on-a-mac)
 - [The Web UI](#️-the-web-ui)
 - [The Config](#-the-config)
 - [Commands](#-commands)
@@ -69,14 +71,16 @@ dbman
 ```
 
 ```
-✅ dbman v0.1.0 is running
-   shop        ./data/shop.sqlite
-   production  db.example.com/shop  production, locked until you type its name
+✅ dbman v0.2.0: shop-api
+   shop           ./data/shop.sqlite
+   production     db.example.com/shop  production, locked until you type its name
 
-   Open:  http://localhost:4050/#token=3f9c…
+   Open in your browser:  http://localhost:4050/p/shop-api-24b7bc3146/
 
-   Only this computer can reach it. Press Ctrl+C to stop.
+   Only this computer can reach it. It runs in the background until `dbman stop`.
 ```
+
+You can close the terminal. Run `dbman` in another project and it opens beside this one; the name at the top left switches between them. In your home folder, `dbman` lists the projects you opened before.
 
 No project? Open something directly:
 
@@ -152,6 +156,18 @@ dbman --version
 
 ---
 
+## 🖥️ As an App on a Mac
+
+```bash
+dbman app
+```
+
+This makes dbman an app, in the Applications folder of your home folder, and opens it. From then on, open it from Spotlight, Launchpad or the Dock. It starts dbman by itself and shows your projects, each in a window of its own. `dbman` in a project's folder opens that project there instead of in the browser; `dbman --browser` still uses the browser. Without the app, dbman asks if you want it.
+
+The app is put together on your Mac from the program you installed, so there is nothing more to download. After you update dbman, the app updates itself the next time you open it. Closing its windows leaves dbman running; **Stop dbman and Quit** in the menu ends both. `dbman app --remove` takes the app away and keeps your projects, databases and history.
+
+---
+
 ## 🖥️ The Web UI
 
 **Rows.** Search, filter, sort and page through a table. Double-click a cell or press `Enter` to edit, `Delete` for NULL, `Space` to select rows and change them together. Links to other tables work in both directions. Every row opens in a drawer with room for long text, JSON and images, and the rows that link to it.
@@ -208,6 +224,8 @@ connections:
 | Command | What it does |
 | :-- | :-- |
 | `dbman`, `dbman run [name…]` | Open the web UI with the project's databases |
+| `dbman status`, `dbman stop` | See whether dbman is running, and end it |
+| `dbman app` | Make dbman an app on this Mac |
 | `dbman sqlite <path…>` | Open one or more SQLite files |
 | `dbman pgsql [url]`, `dbman mysql [url]` | Open a server's database |
 | `dbman init` | Write `dbman.yaml`, with the databases the project already uses |
@@ -244,7 +262,7 @@ The details are in [docs/safety.md](docs/safety.md).
 
 ## 🔐 Security
 
-- dbman only listens on this computer, and every run has a new random token. Requests from other websites or host names are refused.
+- dbman only listens on this computer, and its pages need a random token. After `dbman stop`, the next one is new. Requests from other websites or host names are refused.
 - Passwords are never printed or shown, and `dbman add` keeps them out of the config.
 - Production databases are locked by the program, not by the page.
 - Nothing leaves your computer: no analytics, no update checks, no outside fonts or scripts.

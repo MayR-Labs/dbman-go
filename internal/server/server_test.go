@@ -41,7 +41,9 @@ connections:
 
 type client struct {
 	*testing.T
-	s *Server
+	s  *Server
+	p  *project
+	ws *workspace.Workspace
 }
 
 func start(t *testing.T) *client {
@@ -54,12 +56,11 @@ func start(t *testing.T) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, err := workspace.Open(dir, "", st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { ws.Close(); st.Close() })
-	c := &client{t, New(ws, "test")}
+	c := &client{T: t, s: New(st, "test", nil)}
+	t.Cleanup(func() { c.s.Close(); st.Close() })
+	c.p = c.open(Request{Saved: Saved{Dir: dir}})
+	c.ws = c.p.ws
+	ws := c.ws
 	for _, n := range []string{"shop", "live"} {
 		if err := ws.Create(context.Background(), n); err != nil {
 			t.Fatal(err)
@@ -67,6 +68,31 @@ func start(t *testing.T) *client {
 	}
 	c.ok("POST", "/api/db/shop/script", map[string]any{"sql": "CREATE TABLE a (id INTEGER PRIMARY KEY, n TEXT); INSERT INTO a VALUES (1, 'one'), (2, 'two')"}, nil)
 	return c
+}
+
+// open opens a project the way a command does
+func (c *client) open(in Request) *project {
+	c.Helper()
+	var o Opened
+	c.ok("POST", "/api/open", in, &o)
+	p := c.s.project(o.ID)
+	if p == nil {
+		c.Fatalf("%s isn't open", o.ID)
+	}
+	return p
+}
+
+// its adds the project to the path of what belongs to one
+func (c *client) its(path string) string {
+	for _, own := range []string{"/p/", "/api/open", "/api/home", "/api/folders", "/api/projects/", "/api/session", "/api/settings", "/api/status", "/api/link", "/api/stop"} {
+		if strings.HasPrefix(path, own) {
+			return path
+		}
+	}
+	if !strings.HasPrefix(path, "/api/") {
+		return path
+	}
+	return strings.TrimSuffix(c.p.path(), "/") + path
 }
 
 func (c *client) request(method, path string, body any) *http.Request {
@@ -82,7 +108,7 @@ func (c *client) request(method, path string, body any) *http.Request {
 		}
 		rd = bytes.NewReader(j)
 	}
-	r := httptest.NewRequest(method, "http://localhost:4050"+path, rd)
+	r := httptest.NewRequest(method, "http://localhost:4050"+c.its(path), rd)
 	r.Header.Set(TokenHeader, c.s.token)
 	return r
 }
@@ -121,10 +147,10 @@ func (c *client) refused(method, path string, body any, status int, code string)
 func TestTokenEverywhere(t *testing.T) {
 	c := start(t)
 	paths := map[string][]string{
-		"GET":    {"/api/info", "/api/pulse", "/api/settings", "/api/config", "/api/dbs", "/api/found", "/api/queries", "/api/db/shop/schema", "/api/db/shop/table?name=a", "/api/db/shop/history", "/api/db/shop/recent", "/api/db/shop/migration", "/api/db/shop/history/1/back"},
-		"POST":   {"/api/dbs", "/api/dbs/test", "/api/files/find", "/api/files/upload", "/api/db/shop/create", "/api/db/live/unlock", "/api/db/live/lock", "/api/db/shop/rows", "/api/db/shop/cell", "/api/db/shop/current", "/api/db/shop/linked", "/api/db/shop/plan", "/api/db/shop/save", "/api/db/shop/structure/plan", "/api/db/shop/structure", "/api/db/shop/query", "/api/db/shop/script", "/api/db/shop/explain", "/api/db/shop/snapshot", "/api/db/shop/history/1/back", "/api/db/shop/download", "/api/db/shop/import/file", "/api/db/shop/import/plan", "/api/db/shop/import", "/api/db/shop/migration"},
+		"GET":    {"/p/closed-1/api/info", "/api/home", "/api/folders", "/api/status", "/api/info", "/api/pulse", "/api/settings", "/api/config", "/api/dbs", "/api/found", "/api/queries", "/api/db/shop/schema", "/api/db/shop/table?name=a", "/api/db/shop/history", "/api/db/shop/recent", "/api/db/shop/migration", "/api/db/shop/history/1/back"},
+		"POST":   {"/api/open", "/api/link", "/api/stop", "/api/dbs", "/api/dbs/test", "/api/files/find", "/api/files/upload", "/api/db/shop/create", "/api/db/live/unlock", "/api/db/live/lock", "/api/db/shop/rows", "/api/db/shop/cell", "/api/db/shop/current", "/api/db/shop/linked", "/api/db/shop/plan", "/api/db/shop/save", "/api/db/shop/structure/plan", "/api/db/shop/structure", "/api/db/shop/query", "/api/db/shop/script", "/api/db/shop/explain", "/api/db/shop/snapshot", "/api/db/shop/history/1/back", "/api/db/shop/download", "/api/db/shop/import/file", "/api/db/shop/import/plan", "/api/db/shop/import", "/api/db/shop/migration"},
 		"PUT":    {"/api/settings", "/api/queries"},
-		"DELETE": {"/api/switched", "/api/queries/x.sql", "/api/db/shop", "/api/db/shop/recent", "/api/db/shop/history/1"},
+		"DELETE": {"/api/projects/x", "/api/switched", "/api/queries/x.sql", "/api/db/shop", "/api/db/shop/recent", "/api/db/shop/history/1"},
 	}
 	for method, list := range paths {
 		for _, p := range list {
@@ -219,7 +245,7 @@ func TestPage(t *testing.T) {
 
 func TestOneTimeCode(t *testing.T) {
 	c := start(t)
-	link := c.s.OpenLink()
+	link := c.s.link("/")
 	if strings.Contains(link, c.s.token) {
 		t.Fatal("the link for other programs holds the token")
 	}
@@ -245,8 +271,8 @@ func TestOneTimeCode(t *testing.T) {
 	if got := try(""); got != 401 {
 		t.Errorf("an empty code: %d", got)
 	}
-	_, code, _ = strings.Cut(c.s.OpenLink(), "#code=")
-	c.s.codeEnds = time.Now().Add(-time.Second)
+	_, code, _ = strings.Cut(c.s.link("/"), "#code=")
+	c.s.codes[code] = time.Now().Add(-time.Second)
 	if got := try(code); got != 401 {
 		t.Errorf("an old code: %d", got)
 	}
@@ -266,11 +292,11 @@ func TestPortFallback(t *testing.T) {
 	if err := c.s.Listen(port); err != nil {
 		t.Fatal(err)
 	}
-	if c.s.Port <= port || c.s.Port > port+100 || c.s.Wanted != port || !strings.Contains(c.s.Link(), ":"+strconv.Itoa(c.s.Port)+"/#token=") {
-		t.Errorf("wanted %d, got %d, %s", port, c.s.Port, c.s.Link())
+	if c.s.Port <= port || c.s.Port > port+100 || c.s.Wanted != port || !strings.Contains(c.s.link("/"), ":"+strconv.Itoa(c.s.Port)+"/#code=") {
+		t.Errorf("wanted %d, got %d, %s", port, c.s.Port, c.s.link("/"))
 	}
 	// a second dbman gets yet another one
-	two := New(c.s.ws, "test")
+	two := New(c.s.store, "test", nil)
 	if err := two.Listen(port); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +313,7 @@ func TestPortFallback(t *testing.T) {
 	if six, err := net.Listen("tcp6", "[::1]:0"); err == nil {
 		defer six.Close()
 		p := six.Addr().(*net.TCPAddr).Port
-		three := New(c.s.ws, "test")
+		three := New(c.s.store, "test", nil)
 		if err := three.Listen(p); err != nil {
 			t.Fatal(err)
 		}
@@ -302,7 +328,7 @@ func TestPortFallback(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- c.s.Serve(ctx) }()
-	res, err := http.Get(c.s.Address() + "/api/info")
+	res, err := http.Get(c.s.Address() + "/api/home")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +423,7 @@ func TestGuards(t *testing.T) {
 	c.refused("POST", "/api/db/live/save", map[string]any{"edits": []any{insert}}, 403, "locked")
 
 	c.refused("POST", "/api/db/fixed/unlock", map[string]string{"name": "fixed"}, 422, "failed")
-	if err := os.WriteFile(filepath.Join(c.s.ws.Dir, "fixed.sqlite"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(c.ws.Dir, "fixed.sqlite"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c.refused("POST", "/api/db/fixed/script", map[string]any{"sql": "CREATE TABLE b (c)"}, 403, "read_only")
@@ -501,11 +527,11 @@ func TestQueriesAndMigration(t *testing.T) {
 		Files []struct{ Name, Content string }
 	}
 	c.ok("POST", "/api/db/shop/migration", map[string]any{"ids": []int64{last}, "name": "Add note", "style": "goose"}, &out)
-	if _, err := os.Stat(filepath.Join(c.s.ws.Dir, "migrations")); err == nil {
+	if _, err := os.Stat(filepath.Join(c.ws.Dir, "migrations")); err == nil {
 		t.Error("a preview wrote files")
 	}
 	c.ok("POST", "/api/db/shop/migration", map[string]any{"ids": []int64{last}, "name": "Add note", "style": "goose", "write": true}, &out)
-	b, err := os.ReadFile(filepath.Join(c.s.ws.Dir, "migrations", out.Files[0].Name))
+	b, err := os.ReadFile(filepath.Join(c.ws.Dir, "migrations", out.Files[0].Name))
 	if err != nil || !strings.Contains(string(b), "ADD COLUMN") || !strings.Contains(string(b), "+goose Down") {
 		t.Errorf("got %s, %v", b, err)
 	}
@@ -521,12 +547,12 @@ func TestAddAndUpload(t *testing.T) {
 	if w.Code < 400 {
 		t.Error("took a file that isn't a database")
 	}
-	b, err := os.ReadFile(filepath.Join(c.s.ws.Dir, "live.sqlite"))
+	b, err := os.ReadFile(filepath.Join(c.ws.Dir, "live.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(b) == 0 { // an empty database has no header yet
-		b, _ = os.ReadFile(filepath.Join(c.s.ws.Dir, "shop.sqlite"))
+		b, _ = os.ReadFile(filepath.Join(c.ws.Dir, "shop.sqlite"))
 	}
 	var up struct{ Path string }
 	c.ok("POST", "/api/files/upload?name=..%2F..%2Fshop.sqlite", string(b), &up)
@@ -535,7 +561,7 @@ func TestAddAndUpload(t *testing.T) {
 	}
 	var added struct{ Name string }
 	c.ok("POST", "/api/dbs", map[string]any{"name": "copy", "type": "sqlite", "path": up.Path, "save": true}, &added)
-	text, _ := os.ReadFile(filepath.Join(c.s.ws.Dir, "dbman.yaml"))
+	text, _ := os.ReadFile(filepath.Join(c.ws.Dir, "dbman.yaml"))
 	if !strings.Contains(string(text), up.Path) {
 		t.Errorf("not in the config:\n%s", text)
 	}
@@ -548,7 +574,7 @@ func TestAddAndUpload(t *testing.T) {
 // A Git branch change is told until it is answered, one database at a time
 func TestBranchNotices(t *testing.T) {
 	c := start(t)
-	dir := c.s.ws.Dir
+	dir := c.ws.Dir
 	head := func(b string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
@@ -573,7 +599,7 @@ func TestBranchNotices(t *testing.T) {
 		if name == "live" {
 			c.ok("POST", "/api/db/live/unlock", map[string]any{"name": "live"}, nil)
 		}
-		d, err := c.s.ws.DB(context.Background(), name)
+		d, err := c.ws.DB(context.Background(), name)
 		if err != nil {
 			t.Fatal(err)
 		}

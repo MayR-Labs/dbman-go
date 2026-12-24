@@ -17,7 +17,9 @@ Results go to stdout and everything else to stderr, so `dbman query … --format
 
 ### `dbman`, `dbman run [name...]`
 
-Opens the web UI with the databases in the config, or only the named ones.
+Opens the web UI with the databases in the config, or only the named ones. In your home folder, `dbman` shows the projects you opened before.
+
+dbman runs in the background, once, for all your projects: running it in another folder opens that project beside the others. It goes on when you close the terminal, until `dbman stop`. Each project sees the variables of the terminal it was opened from. One that is opened from the home screen or the Mac app sees those of a new terminal.
 
 ```bash
 dbman
@@ -27,8 +29,9 @@ dbman run --port 5000 --no-open
 
 | Flag | Default | |
 | :-- | :-- | :-- |
-| `-p`, `--port` | the config's, or `4050` | Tried first. When it is busy, the next free port is used, so several can run at once. |
-| `--no-open` | off | Print the link without opening the browser |
+| `-p`, `--port` | the config's, or `4050` | Tried first when dbman starts. When it is busy, the next free port is used. To move one that is running, run `dbman stop` first. |
+| `--no-open` | off | Print a link that works once, without opening the app or the browser |
+| `--browser` | off | Open the browser, even if you have the Mac app |
 
 ### `dbman sqlite <path...>`
 
@@ -38,11 +41,30 @@ Opens one or more SQLite files, with or without a config. It offers to create a 
 | :-- | :-- |
 | `--create` | Create missing files without asking |
 | `--read-only` | Never change anything |
-| `-p`, `--port`, `--no-open` | As above |
+| `-p`, `--port`, `--no-open`, `--browser` | As above |
 
 ### `dbman pgsql [url]`, `dbman mysql [url]`
 
 Opens a PostgreSQL, MySQL or MariaDB database. In single quotes, the address may hold variables, which keeps the password out of your shell's history: `dbman pgsql 'postgres://me:${DB_PASSWORD}@localhost/app'`. Without an address, `DATABASE_URL` is used. The flags are those of `sqlite`, apart from `--create`.
+
+### `dbman status`
+
+Shows whether dbman is running, its address, the open projects and where its log is. `--json` prints JSON.
+
+### `dbman stop`
+
+Ends the dbman in the background and closes its databases. `kill`, `close`, `quit` and `end` do the same. Unsaved edits stay on their page: run `dbman` again and the page goes on.
+
+### `dbman app`
+
+Makes dbman an app on this Mac, in the Applications folder of your home folder, and opens it. The app starts dbman by itself. It updates itself when you open it after an update of dbman. macOS may then ask again whether it may use folders such as Documents.
+
+| Flag | |
+| :-- | :-- |
+| `--remove` | Delete the app. Your projects, databases and history stay. |
+| `--no-open` | Make the app without opening it |
+
+Without the app, dbman asks if you want it, until you answer *yes* or *never*. It doesn't ask in scripts, in CI, over SSH or when `DBMAN_HOME` is set.
 
 ## Set up a project
 

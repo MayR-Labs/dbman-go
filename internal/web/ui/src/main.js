@@ -2,7 +2,7 @@
 import { render } from 'preact'
 import { useReducer, useEffect } from 'preact/hooks'
 import { html, Mark } from './lib.js'
-import { signIn, hasToken } from './api.js'
+import { signIn, hasToken, onToken, project } from './api.js'
 import { S, onDraw, draw, start, resume, fail, open, tableOf, go, routes, review, countChanges, auto, sync } from './state.js'
 import { Menu, Toast, Failure, Empty } from './ui.js'
 import { Side, Tabs, Banners, Pick, Unlock, Confirm, Palette } from './shell.js'
@@ -15,6 +15,9 @@ import { Snapshots, MigrationDialog } from './history.js'
 import { Databases, AddDialog, DropZone, DroppedDialog } from './databases.js'
 import { Settings } from './settings.js'
 import { ImportDialog } from './import.js'
+import { Home, startHome } from './home.js'
+import { native } from './native.js'
+import { again, report } from './menus.js'
 import './style.css'
 
 const dialogs = {
@@ -55,7 +58,11 @@ function App() {
   const [, tick] = useReducer((n) => n + 1, 0)
   useEffect(() => { addEventListener('keydown', keys); return () => removeEventListener('keydown', keys) }, [])
   onDraw(tick)
-  if (S.fatal) return html`<div class="fatal"><span class="logo"><${Mark} /></span><h1>Open dbman from the terminal</h1><p>${S.fatal.code === 'offline' ? S.fatal.message : 'This page has no key for dbman, or dbman was started again. Open the link it printed in the terminal.'}</p><p class="muted">The link works only on this computer, and only while that dbman runs.</p></div>`
+  useEffect(report)
+  if (S.fatal) return html`<div class="fatal"><span class="logo"><${Mark} /></span>${S.fatal.status === 401 || S.fatal.code === 'offline'
+    ? native ? html`<h1>dbman isn’t running</h1><button type="button" class="b p" onClick=${again}>Start it</button>` : html`<h1>Open dbman from the terminal</h1><p>${S.fatal.code === 'offline' ? 'dbman isn’t running.' : 'This page has no key for dbman.'} Run <code>dbman</code> in a terminal, and it opens here.</p>`
+    : html`<h1>${S.fatal.code === 'closed' ? 'This project isn’t open' : 'This project can’t be opened'}</h1><p>${S.fatal.code === 'closed' ? html`Run <code>dbman</code> in its folder, or choose another one.` : S.fatal.message}</p><a class="b p" href="/">All projects</a>`}</div>`
+  if (S.home) return html`<${Home} /><${Toast} /><${Menu} />`
   if (!S.info) return html`<div class="fatal muted">Loading…</div>`
   const Over = S.over && dialogs[S.over.kind], d = S.drawer
   const showDrawer = d && S.view === 'tab' && S.tab === d.t && d.t.view === 'rows' && tableOf(d.t.db, d.t.table) && d.t.data
@@ -63,7 +70,7 @@ function App() {
   const row = showDrawer && rowsOf(d.t)[placeOf(d.t, d.row)]
   if (showDrawer) row ? (d.row = row) : (S.drawer = null)
   const name = S.view === 'tab' && S.tab ? `${S.tab.kind === 'sql' ? S.tab.name || 'New query' : S.tab.table} · ${S.tab.db}` : S.view === 'home' ? '' : S.view[0].toUpperCase() + S.view.slice(1)
-  document.title = name ? `${name} · dbman` : 'dbman'
+  document.title = `${name || S.info.project} · ${name ? S.info.project : 'dbman'}`
   return html`<div class="app"><${Side} />${S.side && html`<div class="shade" onClick=${() => { S.side = false; draw() }}></div>`}
       <main><${Tabs} /><${Banners} /><div id="page"><${Page} /></div><${Bar} /></main></div>
     ${row && html`<${Drawer} key="drawer" t=${d.t} table=${tableOf(d.t.db, d.t.table)} row=${row} />`}
@@ -73,7 +80,10 @@ function App() {
 
 const fatal = (e) => { S.fatal = e; draw() }
 render(html`<${App} />`, document.getElementById('app'))
-signIn().then(() => (hasToken() ? start() : fatal({ status: 401 }))).catch(fatal)
+const begin = () => (project ? start() : startHome())
+signIn().then(() => (hasToken() ? begin() : fatal({ status: 401 }))).catch(fatal)
+// dbman was started again, and another page has its key
+onToken(() => (S.info ? resume().catch(fail) : location.reload()))
 // a link pasted over this page's address signs in again
 addEventListener('hashchange', () => {
   if (!/^#(token|code)=/.test(location.hash)) return

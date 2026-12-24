@@ -33,7 +33,7 @@ type downloadIn struct {
 	Format string        `json:"format"`
 }
 
-func (s *Server) makeTicket(r *http.Request, d *db.DB) (any, error) {
+func (s *project) makeTicket(r *http.Request, d *db.DB) (any, error) {
 	in, err := read[downloadIn](r)
 	if err != nil {
 		return nil, err
@@ -70,10 +70,10 @@ func (s *Server) makeTicket(r *http.Request, d *db.DB) (any, error) {
 	}
 	s.tickets[id] = t
 	s.mu.Unlock()
-	return map[string]string{"url": "/download/" + id}, nil
+	return map[string]string{"url": s.path() + "download/" + id}, nil
 }
 
-func (s *Server) download(w http.ResponseWriter, r *http.Request) {
+func (s *project) download(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("ticket")
 	s.mu.Lock()
 	t, ok := s.tickets[id]
@@ -142,7 +142,7 @@ type importRequest struct {
 	Expect string `json:"expect"`
 }
 
-func (s *Server) importFile(r *http.Request, _ *db.DB) (any, error) {
+func (s *project) importFile(r *http.Request, _ *db.DB) (any, error) {
 	name := filepath.Base(filepath.ToSlash(r.URL.Query().Get("name")))
 	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxImport))
 	if err != nil {
@@ -170,7 +170,7 @@ func (s *Server) importFile(r *http.Request, _ *db.DB) (any, error) {
 	return map[string]any{"id": d.id, "name": name, "columns": data.Columns, "rows": len(data.Rows)}, nil
 }
 
-func (s *Server) importIn(r *http.Request) (importRequest, *db.Data, error) {
+func (s *project) importIn(r *http.Request) (importRequest, *db.Data, error) {
 	in, err := read[importRequest](r)
 	if err != nil {
 		return in, nil, err

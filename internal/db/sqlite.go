@@ -55,6 +55,19 @@ func IsOpen(path string) bool {
 	return openFiles.n[realPath(path)] > 0
 }
 
+// Closed runs read while a SQLite file isn't open in this process, and keeps it
+// from being opened meanwhile. It returns false, without reading, when the file
+// is open: several projects may use the same one.
+func Closed(path string, read func()) bool {
+	openFiles.Lock()
+	defer openFiles.Unlock()
+	if openFiles.n[realPath(path)] > 0 {
+		return false
+	}
+	read()
+	return true
+}
+
 func realPath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		p = abs

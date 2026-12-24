@@ -135,7 +135,7 @@ func TestDecodeRefuses(t *testing.T) {
 }
 
 func TestEnv(t *testing.T) {
-	env := Env{}
+	env := NewEnv(nil)
 	ParseDotenv(`
 # a comment
 export A=one
@@ -148,15 +148,24 @@ G="${NOPE:-dflt}"
 H=#
 not a line
 `, env)
-	want := Env{"A": "one", "B": "two # not a comment", "C": "three ${A}", "D": "four", "E": "a\nb\"c", "F": "one-two # not a comment", "G": "dflt", "H": ""}
-	if !reflect.DeepEqual(env, want) {
+	want := map[string]string{"A": "one", "B": "two # not a comment", "C": "three ${A}", "D": "four", "E": "a\nb\"c", "F": "one-two # not a comment", "G": "dflt", "H": ""}
+	if !reflect.DeepEqual(env.files, want) {
 		t.Errorf("got %#v", env)
 	}
 	t.Setenv("DBMAN_T_SHELL", "shell")
-	env["DBMAN_T_SHELL"] = "file"
+	env = NewEnv(nil)
+	env.files = want
+	env.files["DBMAN_T_SHELL"] = "file"
 	got, err := Expand("${DBMAN_T_SHELL} ${H:-empty} ${H} $$5 ${A}", env)
 	if err != nil || got != "shell empty  $5 one" {
 		t.Errorf("got %q, %v", got, err)
+	}
+	other := NewEnv([]string{"DBMAN_T_SHELL=another", "=C:=x"})
+	if v, _ := other.Get("DBMAN_T_SHELL"); v != "another" {
+		t.Errorf("another terminal's variable is %q", v)
+	}
+	if v, ok := other.Get("PATH"); ok {
+		t.Errorf("this process's PATH got in: %q", v)
 	}
 	if _, err := Expand("${DBMAN_NOPE}", env); err == nil || !strings.Contains(err.Error(), "DBMAN_NOPE") {
 		t.Errorf("got %v", err)
@@ -165,11 +174,11 @@ not a line
 
 func TestResolve(t *testing.T) {
 	dir := t.TempDir()
-	c, err := Connection{Name: "a", Type: SQLite, Path: "${P:-./x/../y.db}"}.Resolve(dir, Env{})
+	c, err := Connection{Name: "a", Type: SQLite, Path: "${P:-./x/../y.db}"}.Resolve(dir, NewEnv(nil))
 	if err != nil || c.Path != filepath.Join(dir, "y.db") {
 		t.Errorf("got %q, %v", c.Path, err)
 	}
-	if _, err := (Connection{Name: "a", Type: PgSQL, URL: "${DBMAN_NOPE}"}).Resolve(dir, Env{}); err == nil {
+	if _, err := (Connection{Name: "a", Type: PgSQL, URL: "${DBMAN_NOPE}"}).Resolve(dir, NewEnv(nil)); err == nil {
 		t.Error("a missing variable was accepted")
 	}
 }
@@ -239,7 +248,7 @@ func TestConfigTextIsRedacted(t *testing.T) {
 
 func TestMovePassword(t *testing.T) {
 	path := filepath.Join(t.TempDir(), ".env")
-	want := Env{}
+	want := map[string]string{}
 	for i, pw := range []string{"simple", "with space", `it's "q" $HOME ${X} \ end`, "tab\tand\nline", "a#b", "'", ""} {
 		c := Connection{Name: "a", Type: PgSQL, Host: "h", Database: "d", Password: pw}
 		name := "PW" + string(rune('A'+i))
@@ -258,9 +267,9 @@ func TestMovePassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
-	got := Env{}
+	got := NewEnv(nil)
 	ParseDotenv(string(b), got)
-	if !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got.files, want) {
 		t.Errorf("got %q\nwant %q\nfrom %s", got, want, b)
 	}
 	if b, _ := os.ReadFile(path + "2"); string(b) != "A=1\nB=2\n" {

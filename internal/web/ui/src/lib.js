@@ -30,6 +30,16 @@ export function day(at) {
   return d.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) })
 }
 
+// ago says when something was, in a word or two
+export function ago(at) {
+  const min = Math.round((Date.now() - new Date(at)) / 6e4)
+  if (min < 1) return 'just now'
+  if (min < 60) return min + ' min ago'
+  if (min < 24 * 60) return plural(Math.round(min / 60), 'hour') + ' ago'
+  const days = Math.round(min / 1440)
+  return days < 30 ? plural(days, 'day') + ' ago' : new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text)
@@ -68,6 +78,7 @@ export function useLoad(fn, deps) {
 // ---------- icons (24px, stroke) ----------
 
 const P = {
+  home: 'M4 11l8-7 8 7M6 9.500V20h12V9.500M10 20v-6h4v6', folder: 'M3 6h7l2 2h9v11H3z', back: 'M12 19V5M6 11l6-6 6 6',
   db: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
   table: 'M4 5h16v14H4zM4 10h16M10 10v9', view: 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
   sql: 'M5 7l5 5-5 5M12 18h7', dia: 'M4 4h6v5H4zM14 15h6v5h-6zM7 9v8h7', hist: 'M4 12a8 8 0 1 0 3-6.2L4 8M4 4v4h4M12 8v4l3 2',
@@ -83,9 +94,9 @@ const P = {
 }
 export const Icon = ({ name }) => html`<svg class=${"i i-" + name} viewBox="0 0 24 24" aria-hidden="true"><path d=${P[name]} /></svg>`
 
-// Mark is the logo: a database whose top layer turns back into an undo arrow.
+// Mark is the logo: the tile is a database, and its top layer has an undo arrow.
 // It takes the accent colour.
-export const Mark = () => html`<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M12.4 3.9L6.3 10.3 14.7 12.7z" /><path d="M6.8 15.1C7.9 17.1 11.4 18.4 16 18.4S24.1 17.1 25.2 15.1V17.3C25.2 19.6 21.1 21.2 16 21.2S6.8 19.6 6.8 17.3zM6.8 21.1C7.9 23.1 11.4 24.4 16 24.4S24.1 23.1 25.2 21.1V23.3C25.2 25.6 21.1 27.2 16 27.2S6.8 25.6 6.8 23.3z" /><path class="arc" d="M23.9 11.9C23.9 9.1 20.3 7.4 16 7.4 14 7.4 12.4 7.7 11 8.2" /></svg>`
+export const Mark = () => html`<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mid" d="M0 14.9Q16 23.8 32 14.9V32H0z" /><path class="mid" d="M0 22.3Q16 31.2 32 22.3V32H0z" /><path class="arc" d="M-2 13.9Q16 23.8 34 13.9M-2 21.3Q16 31.2 34 21.3" /><path d="M13.1 2.5L6.7 7.5 15.5 9.8z" /><path class="arc bold" d="M11 6.4C14.7 4.2 25.2 3.7 25.2 9.3 25.2 14.7 13.7 15 9 11.8" /></svg>`
 
 // ---------- SQL ----------
 

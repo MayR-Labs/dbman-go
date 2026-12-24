@@ -60,7 +60,8 @@ A database whose user can't write is safer still. dbman works with one, and show
 ## Security
 
 - dbman listens on `127.0.0.1` and `::1` only, so other computers can't reach it.
-- The page needs a token that is new on every run. The printed link carries it after the `#`, which browsers don't send to servers or put in logs. The link handed to your browser when it opens holds a code that works once.
+- The page needs a random token. After `dbman stop`, the next dbman has a new one; it is kept only after a crash or an update, so that open pages go on. Links hold a code that works once, for 10 minutes, after the `#`, which browsers don't send to servers or put in logs. How to reach the running dbman is in a file that only you can read, in your config folder.
+- The home screen remembers which folders you opened, never their variables or passwords.
 - Requests with another `Host` or `Origin` are refused, which stops other websites and DNS rebinding. A strict content security policy means text from a database can't run as a script.
 - Passwords are never printed, shown in the UI, or sent to the page. A connection is described by its host and database name.
 - Nothing is sent anywhere: no analytics, no update checks, no fonts or scripts from other sites.

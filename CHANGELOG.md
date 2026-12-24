@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.2.0] - 2026-12-24
+
+### Added
+
+- **dbman as an app on a Mac**, with its own windows and icon. `dbman app` makes it, and other commands ask if you want it. The app starts dbman by itself, so there is no address to remember, and `dbman` opens projects there, each in a window of its own. It updates itself after dbman is updated. `dbman --browser` still opens the browser.
+- **A home screen** with the projects you opened before, and a way to open another folder or SQLite file. The name at the top left switches between projects.
+- `dbman status` and `dbman stop`.
+
+### Changed
+
+- **One dbman serves all your projects, in the background.** `dbman` no longer holds the terminal: it opens the project and returns, and goes on until `dbman stop`. Running it in a second project opens that beside the first, instead of starting another dbman on another port. Each project still sees the variables of the terminal it was opened from.
+- The printed link works once, for 10 minutes. `--no-open` prints a new one each time.
+- Unsaved edits survive a stop: the page goes on when dbman runs again.
+- A new logo: the tile itself is the database.
+
 ## [0.1.0] - 2026-12-23
 
 The first release.

@@ -1,7 +1,10 @@
 // Package server serves the web UI and its JSON API on this computer only.
 //
+// There is one for all projects, running in the background. Each project has
+// its page and API under /p/<id>/, and the home screen is at /.
+//
 // What it guards against: other computers (it listens on loopback), other
-// programs and users on this one (every call needs a token made for this run),
+// programs and users on this one (every call needs a token only this person has),
 // and other websites open in the same browser (Host and Origin have to be this
 // server's own, which also defeats DNS rebinding).
 package server
@@ -21,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"runtime/debug"
 	"strconv"
@@ -28,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MayR-Labs/dbman-go/internal/config"
 	"github.com/MayR-Labs/dbman-go/internal/db"
 	"github.com/MayR-Labs/dbman-go/internal/queries"
 	"github.com/MayR-Labs/dbman-go/internal/state"
@@ -35,36 +40,58 @@ import (
 	"github.com/MayR-Labs/dbman-go/internal/workspace"
 )
 
-// TokenHeader carries the token of this run
+// TokenHeader carries the token
 const TokenHeader = "X-Dbman-Token"
 
-// Server is one `dbman run`
+// DefaultPort is tried first
+const DefaultPort = config.DefaultPort
+
+// Server is dbman in the background
 type Server struct {
-	ws      *workspace.Workspace
+	store   *state.Store
 	version string
 	token   string
 	files   fs.FS
 	handler http.Handler
+	started time.Time
+	quit    chan struct{} // closed when someone asks it to stop
+	environ func() []string
 
 	Port   int // the port in use
 	Wanted int // the port asked for
 	lns    []net.Listener
 
 	mu       sync.Mutex
-	code     string // exchanged once for the token, by the browser dbman opens
-	codeEnds time.Time
-	tickets  map[string]ticket
-	data     []*dataset // files being imported
-	switched []workspace.Switched
-
-	branch sync.Mutex // held while looking for a branch switch, which may copy databases
+	codes    map[string]time.Time // each is exchanged once for the token, until then
+	projects map[string]*project
+	recent   []Recent
+	asked    string // the page a terminal asked for last, for the Mac app
+	since    time.Time
+	stay     bool // it was asked to stop for another one that takes its place
 }
 
-// New makes a server for a workspace
-func New(ws *workspace.Workspace, version string) *Server {
-	s := &Server{ws: ws, version: version, token: random(), files: web.Files(), tickets: map[string]ticket{}}
+// New makes a server. environ gives the variables for projects that aren't
+// opened from a terminal; nil means this process's own.
+func New(store *state.Store, version string, environ func() []string) *Server {
+	if environ == nil {
+		environ = os.Environ
+	}
+	s := &Server{store: store, version: version, token: random(), files: web.Files(), started: time.Now(), quit: make(chan struct{}), environ: environ,
+		codes: map[string]time.Time{}, projects: map[string]*project{}}
+	store.Setting(recentKey, &s.recent)
 	s.handler = s.routes()
 	return s
+}
+
+// Token is what every call has to carry
+func (s *Server) Token() string { return s.token }
+
+// Keep takes over the token of the one before, so that the pages it left open
+// go on
+func (s *Server) Keep(token string) {
+	if token != "" {
+		s.token = token
+	}
 }
 
 func random() string {
@@ -115,23 +142,55 @@ func listen(port int) ([]net.Listener, error) {
 	return lns, nil
 }
 
-// Address is where the UI is, without the token
-func (s *Server) Address() string { return "http://localhost:" + strconv.Itoa(s.Port) }
+// Address is where the UI is
+func (s *Server) Address() string { return Address(s.Port) }
 
-// Link opens the UI from any browser on this computer. Browsers never send
-// what follows the #, so the token stays out of logs and history sync.
-func (s *Server) Link() string { return s.Address() + "/#token=" + s.token }
+// Address is where the UI is on a port
+func Address(port int) string { return "http://localhost:" + strconv.Itoa(port) }
 
-// OpenLink is for handing to another program, whose arguments other users of
-// this computer can see: it holds a code that works once, for a short time
-func (s *Server) OpenLink() string {
+const codeFor = 10 * time.Minute
+
+// link opens a page of the UI in any browser on this computer. It holds a code
+// that works once, for a short time, instead of the token: other users can see
+// the arguments of the program that opens the browser. Browsers never send
+// what follows the #, so it stays out of logs too.
+func (s *Server) link(path string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.code, s.codeEnds = random(), time.Now().Add(2*time.Minute)
-	return s.Address() + "/#code=" + s.code
+	now := time.Now()
+	for c, ends := range s.codes {
+		if now.After(ends) {
+			delete(s.codes, c)
+		}
+	}
+	code := random()
+	s.codes[code] = now.Add(codeFor)
+	return s.Address() + path + "#code=" + code
 }
 
-// Serve answers until ctx ends
+func (s *Server) trade(code string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ends, ok := s.codes[code]
+	delete(s.codes, code)
+	return ok && time.Now().Before(ends)
+}
+
+// Close closes every project. Nothing may be answering any more.
+func (s *Server) Close() {
+	s.mu.Lock()
+	all := s.projects
+	s.projects = map[string]*project{}
+	s.mu.Unlock()
+	for _, p := range all {
+		p.ws.Close()
+	}
+}
+
+// Stays reports whether another one takes its place at once
+func (s *Server) Stays() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.stay }
+
+// Serve answers until ctx ends or someone asks it to stop
 func (s *Server) Serve(ctx context.Context) error {
 	h := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ErrorLog: log.New(io.Discard, "", 0),
 		BaseContext: func(net.Listener) context.Context { return ctx }}
@@ -139,10 +198,19 @@ func (s *Server) Serve(ctx context.Context) error {
 	for _, ln := range s.lns {
 		go func() { errs <- h.Serve(ln) }()
 	}
+	tidy := time.NewTicker(time.Minute)
+	defer tidy.Stop()
 	var err error
-	select {
-	case <-ctx.Done():
-	case err = <-errs:
+	for on := true; on; {
+		select {
+		case <-tidy.C:
+			s.rest(restAfter)
+			continue
+		case <-ctx.Done():
+		case <-s.quit:
+		case err = <-errs:
+		}
+		on = false
 	}
 	stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -162,7 +230,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				panic(p)
 			}
 			log.Printf("dbman: a bug while answering %s: %v\n%s", r.URL.Path, p, debug.Stack())
-			fail(w, http.StatusInternalServerError, "bug", "dbman hit a bug: the terminal shows the details")
+			fail(w, http.StatusInternalServerError, "bug", "dbman hit a bug: its log has the details (dbman status says where)")
 		}
 	}()
 	h := w.Header()
@@ -197,7 +265,7 @@ func local(r *http.Request) error {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "", "same-origin", "none":
 	default:
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/download/") {
+		if p := r.URL.Path; strings.Contains(p, "/api/") || strings.Contains(p, "/download/") {
 			return errors.New("requests from other websites aren't allowed")
 		}
 	}
@@ -218,7 +286,7 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	}
 	nonce := random()
 	var look struct{ Theme, Accent string }
-	s.ws.Store.Setting(settingsKey, &look)
+	s.store.Setting(settingsKey, &look)
 	attrs := `<html lang="en"`
 	if plainWord.MatchString(look.Theme) && look.Theme != "system" {
 		attrs += ` data-theme="` + look.Theme + `"`
@@ -281,6 +349,8 @@ func failure(err error) (status int, code string) {
 		return http.StatusConflict, "others_wrote"
 	case errors.Is(err, queries.ErrExists):
 		return http.StatusConflict, "exists"
+	case errors.Is(err, errClosed):
+		return http.StatusNotFound, "closed"
 	case errors.Is(err, workspace.ErrUnknown), errors.Is(err, state.ErrNoEntry):
 		return http.StatusNotFound, "not_found"
 	}
@@ -293,7 +363,7 @@ type endpoint func(r *http.Request) (any, error)
 func (s *Server) api(f endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.authorized(r) {
-			fail(w, http.StatusUnauthorized, "unauthorized", "open the link that dbman printed in the terminal: this page has no key for it, or dbman was started again")
+			fail(w, http.StatusUnauthorized, "unauthorized", "this page has no key for dbman, or dbman was started again: run `dbman` in a terminal to open one that does")
 			return
 		}
 		v, err := f(r)
