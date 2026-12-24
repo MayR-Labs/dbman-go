@@ -469,7 +469,7 @@ func TestRunSeveral(t *testing.T) {
 	c.fails("isn't a PostgreSQL address", "pgsql", "mysql://h/x")
 	c.fails("DATABASE_URL is not set", "mysql")
 	c.fails("no database with that name", "run", "nope")
-	c.fails("no such file", "--config", "nope.yaml")
+	c.fails("nope.yaml doesn't exist", "--config", "nope.yaml")
 
 	// stopped, a new one has another key. The database is let go of.
 	c.run("stop")

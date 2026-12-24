@@ -212,7 +212,9 @@ func show(ctx context.Context, v server.Saved) error {
 		if v.Config, err = filepath.Abs(configPath); err != nil {
 			return err
 		}
-		if _, err := os.Stat(v.Config); err != nil {
+		if _, err := os.Stat(v.Config); errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s doesn't exist", configPath)
+		} else if err != nil {
 			return err
 		}
 	}
