@@ -59,6 +59,17 @@ func (e Env) Terminal(name string) (string, bool) {
 	return v, ok
 }
 
+// TerminalWith returns the terminal's variables whose names begin with prefix
+func (e Env) TerminalWith(prefix string) map[string]string {
+	out := map[string]string{}
+	for k, v := range e.terminal {
+		if strings.HasPrefix(k, prefix) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // File returns a variable's value in the .env files, or ""
 func (e Env) File(name string) string { return e.files[name] }
 

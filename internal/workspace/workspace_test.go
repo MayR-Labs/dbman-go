@@ -324,3 +324,70 @@ func TestKeepAcrossReloads(t *testing.T) {
 		t.Errorf("the open database became %+v, %v", c, w.Names())
 	}
 }
+
+// Once another terminal has opened the project, nobody gets the database of
+// the one before, even while that is still busy
+func TestRenew(t *testing.T) {
+	w := project(t, "version: 1\nconnections:\n  - {name: a, type: sqlite, path: '${T_FILE}', production: true}\n  - {name: same, type: sqlite, path: ./same.sqlite}\n  - {name: pg, type: pgsql, url: 'postgres:///shop'}\n")
+	if err := w.Renew([]string{"T_FILE=one.sqlite", "PGHOST=here"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a", "same"} {
+		if err := w.Create(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.Unlock("a", "a"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, "a", "CREATE TABLE a (id INTEGER PRIMARY KEY); INSERT INTO a VALUES (1)")
+	entry := func(name string) *entry {
+		t.Helper()
+		e, err := w.entry(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	old, same, pg := entry("a"), entry("same"), entry("pg")
+
+	if err := w.Renew([]string{"T_FILE=one.sqlite", "PGHOST=here", "OTHER=x"}); err != nil {
+		t.Fatal(err)
+	}
+	if entry("a") != old || entry("pg") != pg || w.Writable("a") != nil {
+		t.Error("a variable that has nothing to do with them closed them")
+	}
+
+	old.mu.Lock() // busy, so it can't be closed yet
+	if err := w.Renew([]string{"T_FILE=two.sqlite", "PGHOST=there"}); err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(w.Writable("a"), ErrLocked) {
+		t.Error("unlocking one database unlocked another")
+	}
+	if err := w.Create(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	run(t, w, "a", "CREATE TABLE a (id INTEGER PRIMARY KEY)")
+	if got := count(t, w, "a"); !strings.Contains(got, "0") {
+		t.Errorf("still the first file: %s", got)
+	}
+	old.mu.Unlock()
+	if entry("same") != same {
+		t.Error("a database that is where it was is opened again")
+	}
+	if entry("pg") == pg {
+		t.Error("PGHOST leads elsewhere, but the connection stays")
+	}
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		old.mu.Lock()
+		closed := old.gone && old.open == nil
+		old.mu.Unlock()
+		if closed {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the first file is still open")
+		}
+	}
+}

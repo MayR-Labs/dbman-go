@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -60,6 +61,7 @@ type entry struct {
 	tried    time.Time
 	create   bool // make the SQLite file if it isn't there
 	unlocked time.Time
+	gone     bool // another entry has its place, or none
 }
 
 // Status describes one database for lists
@@ -158,7 +160,7 @@ func (w *Workspace) load() error {
 		case !old.saved:
 			next = append(next, old)
 		default:
-			go old.close()
+			go old.retire()
 		}
 	}
 	w.entries = next
@@ -173,6 +175,15 @@ func (e *entry) close() {
 		e.open = nil
 	}
 	e.err = nil
+}
+
+// retire closes the database of an entry that isn't in the list any more. One
+// who found the entry just before looks again, instead of opening it.
+func (e *entry) retire() {
+	e.mu.Lock()
+	e.gone = true
+	e.mu.Unlock()
+	e.close()
 }
 
 // Reload reads the config file again if it changed. A file that can't be read
@@ -197,7 +208,8 @@ func (w *Workspace) Reload() error {
 // Renew reads the config and .env files again, and takes over the variables of
 // the terminal the project was opened from this time (nil keeps those it has).
 // A database that is somewhere else now, or has another password, is opened
-// again.
+// again: from here on nobody gets the old one, which may still be busy. If it
+// was unlocked, the new one isn't.
 func (w *Workspace) Renew(environ []string) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -213,11 +225,13 @@ func (w *Workspace) Renew(environ []string) error {
 	if w.bad = w.load(); w.bad != nil {
 		return w.bad
 	}
-	for _, e := range w.entries {
+	server := maps.Equal(was.TerminalWith("PG"), w.env.TerminalWith("PG"))
+	for i, e := range w.entries {
 		a, err1 := e.conn.Resolve(w.Dir, was)
 		b, err2 := e.conn.Resolve(w.Dir, w.env)
-		if err1 != nil || err2 != nil || !reflect.DeepEqual(a, b) {
-			go e.close()
+		if err1 != nil || err2 != nil || !reflect.DeepEqual(a, b) || e.conn.Type == config.PgSQL && !server {
+			w.entries[i] = &entry{conn: e.conn, saved: e.saved}
+			go e.retire()
 		}
 	}
 	return nil
@@ -295,7 +309,7 @@ func (w *Workspace) Keep(names []string) error {
 	}
 	for _, e := range w.entries {
 		if !slices.Contains(next, e) {
-			go e.close()
+			go e.retire()
 		}
 	}
 	w.entries = next
@@ -346,7 +360,7 @@ func (w *Workspace) AddTemp(c config.Connection, create bool) string {
 			w.locked[e.conn.Name] = true
 			conn := e.conn
 			conn.ReadOnly = true
-			go e.close()
+			go e.retire()
 			e = &entry{conn: conn, saved: e.saved}
 		}
 		if i < len(w.entries) {
@@ -482,7 +496,7 @@ func (w *Workspace) Save(c config.Connection) error {
 	// one opened for this run only becomes the saved one
 	w.entries = slices.DeleteFunc(w.entries, func(e *entry) bool {
 		if strings.EqualFold(e.conn.Name, c.Name) && !e.saved {
-			go e.close()
+			go e.retire()
 			return true
 		}
 		return false
@@ -505,7 +519,7 @@ func (w *Workspace) Remove(name string) error {
 	w.mu.Lock()
 	w.entries = slices.DeleteFunc(w.entries, func(o *entry) bool { return o == e })
 	w.mu.Unlock()
-	e.close()
+	e.retire()
 	return nil
 }
 
@@ -522,6 +536,9 @@ func (w *Workspace) DB(ctx context.Context, name string) (*db.DB, error) {
 	w.mu.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.gone {
+		return w.DB(ctx, name)
+	}
 	if e.open != nil && !e.open.Replaced() {
 		return e.open, nil
 	}
