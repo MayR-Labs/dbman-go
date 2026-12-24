@@ -31,3 +31,6 @@ Thumbs.db
 
 # web UI build tooling
 node_modules/
+
+# MayR Labs session logs, kept on this computer only
+.mlabs/
